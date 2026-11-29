@@ -1,0 +1,11 @@
+{
+  "name": "天天的小目标工作台",
+  "appid": "__UNI__TIANTIANWORKBENCH",
+  "description": "家庭学习与运动打卡工作台",
+  "versionName": "0.1.0",
+  "versionCode": "1",
+  "transformPx": false,
+  "h5": {
+    "title": "天天的小目标工作台"
+  }
+}

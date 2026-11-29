@@ -1,0 +1,34 @@
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: tiantian-goal-workbench:local
+    container_name: tiantian-goal-workbench
+    restart: unless-stopped
+    environment:
+      APP_PORT: "8080"
+      APP_DATABASE_PATH: /data/db/app.sqlite
+      APP_UPLOADS_PATH: /data/uploads
+      APP_BACKUPS_PATH: /data/backups
+      APP_BACKUP_HOUR: ${APP_BACKUP_HOUR:-2}
+      APP_BACKUP_RETENTION_DAYS: ${APP_BACKUP_RETENTION_DAYS:-14}
+      APP_SESSION_DAYS: ${APP_SESSION_DAYS:-14}
+      TZ: ${TZ:-Asia/Shanghai}
+    ports:
+      - "${HOST_PORT:-8080}:8080"
+    volumes:
+      - ./data/db:/data/db
+      - ./data/uploads:/data/uploads
+      - ./data/backups:/data/backups
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:8080/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+

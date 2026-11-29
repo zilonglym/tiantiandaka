@@ -1,0 +1,65 @@
+{
+  "pages": [
+    {
+      "path": "pages/login/index",
+      "style": {
+        "navigationStyle": "custom"
+      }
+    },
+    {
+      "path": "pages/home/index",
+      "style": {
+        "navigationStyle": "custom",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/stats/index",
+      "style": {
+        "navigationStyle": "custom"
+      }
+    },
+    {
+      "path": "pages/records/index",
+      "style": {
+        "navigationStyle": "custom"
+      }
+    },
+    {
+      "path": "pages/data/index",
+      "style": {
+        "navigationStyle": "custom"
+      }
+    }
+  ],
+  "tabBar": {
+    "color": "#718078",
+    "selectedColor": "#22624f",
+    "backgroundColor": "#ffffff",
+    "borderStyle": "white",
+    "fontSize": "12px",
+    "list": [
+      {
+        "pagePath": "pages/home/index",
+        "text": "今日"
+      },
+      {
+        "pagePath": "pages/stats/index",
+        "text": "统计"
+      },
+      {
+        "pagePath": "pages/records/index",
+        "text": "记录"
+      },
+      {
+        "pagePath": "pages/data/index",
+        "text": "数据"
+      }
+    ]
+  },
+  "globalStyle": {
+    "backgroundColor": "#f5f8ee",
+    "navigationBarBackgroundColor": "#f5f8ee",
+    "navigationBarTextStyle": "black"
+  }
+}
