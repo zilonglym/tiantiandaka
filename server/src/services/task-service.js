@@ -40,6 +40,7 @@ export function toTaskJson(row) {
     subject: row.subject,
     title: row.title,
     source: row.source,
+    origin: row.origin ?? 'self',
     clientUuid: row.client_uuid,
     status: row.status,
     plannedMinutes: row.planned_minutes,

@@ -119,18 +119,20 @@
           <text class="sheet__close" @tap="closeAttachmentPanel">✕</text>
         </view>
         <text class="sheet__hint">支持 JPG、PNG、WebP、GIF、HEIC、PDF、TXT，单个不超过 15MB</text>
-        <view v-if="attachmentPanel.loading" class="sheet__loading">读取中…</view>
-        <view v-else-if="!attachmentPanel.items.length" class="sheet__loading">还没有附件</view>
-        <view v-else class="sheet__list">
-          <view v-for="item in attachmentPanel.items" :key="item.id" class="sheet__item">
-            <view class="sheet__item-main" @tap="previewAttachment(item)">
-              <text class="sheet__item-icon">{{ isImage(item) ? '🖼️' : '📄' }}</text>
-              <view class="sheet__item-text">
-                <text class="sheet__item-name">{{ item.originalName }}</text>
-                <text class="sheet__item-meta">{{ fileSizeText(item.sizeBytes) }}</text>
+        <view class="sheet__body">
+          <view v-if="attachmentPanel.loading" class="sheet__loading">读取中…</view>
+          <view v-else-if="!attachmentPanel.items.length" class="sheet__loading">还没有附件</view>
+          <view v-else class="sheet__list">
+            <view v-for="item in attachmentPanel.items" :key="item.id" class="sheet__item">
+              <view class="sheet__item-main" @tap="previewAttachment(item)">
+                <text class="sheet__item-icon">{{ isImage(item) ? '🖼️' : '📄' }}</text>
+                <view class="sheet__item-text">
+                  <text class="sheet__item-name">{{ item.originalName }}</text>
+                  <text class="sheet__item-meta">{{ fileSizeText(item.sizeBytes) }}</text>
+                </view>
               </view>
+              <text class="sheet__item-delete" @tap="removeAttachment(item)">删除</text>
             </view>
-            <text class="sheet__item-delete" @tap="removeAttachment(item)">删除</text>
           </view>
         </view>
         <button class="sheet__upload" :disabled="attachmentPanel.uploading" @tap="pickAndUploadAttachment">
@@ -276,22 +278,26 @@ export default {
     this.noteQueues = new Map();
     this.tickTimer = null;
     this.loaded = false;
+    this.pageVisible = false;
   },
   onLoad() {
     this.loadSession();
   },
   onShow() {
-    this.startTicker();
+    this.pageVisible = true;
+    this.syncTicker();
     if (this.loaded) {
       this.loadWorkspace({ silent: true });
     }
     uni.onNetworkStatusChange(this.onNetworkChange);
   },
   onHide() {
+    this.pageVisible = false;
     this.stopTicker();
     uni.offNetworkStatusChange(this.onNetworkChange);
   },
   onUnload() {
+    this.pageVisible = false;
     this.stopTicker();
     uni.offNetworkStatusChange(this.onNetworkChange);
     this.noteQueues.forEach((queue) => queue.cancel());
@@ -348,6 +354,7 @@ export default {
         const workspace = await getWorkspace(this.activeChildId, this.date);
         this.workspace = workspace;
         this.starBalance = workspace.starBalance;
+        this.syncTicker();
         await this.refreshAttachmentCounts();
       } catch (error) {
         this.errorMessage = error.message || '同步失败，请检查网络';
@@ -395,6 +402,17 @@ export default {
         this.tickTimer = null;
       }
     },
+    // Re-rendering every visible task once per second is wasteful on phones, so only tick
+    // while at least one task is actually being timed.
+    syncTicker() {
+      const running = (this.workspace?.tasks ?? [])
+        .some((task) => Boolean(task.startedAt) && task.status !== 'done');
+      if (this.pageVisible && running) {
+        this.startTicker();
+      } else {
+        this.stopTicker();
+      }
+    },
     findTask(taskId) {
       return (this.workspace?.tasks ?? []).find((task) => task.id === taskId);
     },
@@ -404,6 +422,7 @@ export default {
       }
       const tasks = this.workspace.tasks.map((task) => (task.id === updated.id ? updated : task));
       this.workspace = { ...this.workspace, tasks };
+      this.syncTicker();
     },
     async runTaskMutation(task, action) {
       if (this.busyTaskId) {
@@ -592,31 +611,47 @@ export default {
       if (this.attachmentPanel.uploading) {
         return;
       }
+      const onPicked = async (filePath) => {
+        if (!filePath) {
+          return;
+        }
+        this.attachmentPanel = { ...this.attachmentPanel, uploading: true };
+        try {
+          await uploadAttachment(this.activeChildId, {
+            filePath,
+            ownerType: 'daily_task',
+            ownerId: this.attachmentPanel.taskId,
+            entryDate: this.date,
+            clientUuid: createClientUuid('att')
+          });
+          await this.loadAttachmentList();
+          await this.refreshAttachmentCounts();
+        } catch (error) {
+          uni.showToast({ title: error.message || '上传失败', icon: 'none' });
+        } finally {
+          this.attachmentPanel = { ...this.attachmentPanel, uploading: false };
+        }
+      };
+
+      // H5 上 chooseImage 只弹图片选择器，报告和作文之类的 PDF/TXT 就传不上去。
+      if (typeof uni.chooseFile === 'function') {
+        uni.chooseFile({
+          count: 1,
+          extension: ['jpg', 'jpeg', 'png', 'webp', 'gif', 'heic', 'pdf', 'txt'].map((ext) => `.${ext}`),
+          success: (result) => onPicked(result.tempFiles?.[0]?.path ?? result.tempFilePaths?.[0]),
+          fail: (error) => {
+            if (!String(error?.errMsg ?? '').includes('cancel')) {
+              uni.showToast({ title: '选择文件失败，请重试', icon: 'none' });
+            }
+          }
+        });
+        return;
+      }
+
       uni.chooseImage({
         count: 1,
         sizeType: ['compressed'],
-        success: async (result) => {
-          const filePath = result.tempFilePaths?.[0];
-          if (!filePath) {
-            return;
-          }
-          this.attachmentPanel = { ...this.attachmentPanel, uploading: true };
-          try {
-            await uploadAttachment(this.activeChildId, {
-              filePath,
-              ownerType: 'daily_task',
-              ownerId: this.attachmentPanel.taskId,
-              entryDate: this.date,
-              clientUuid: createClientUuid('att')
-            });
-            await this.loadAttachmentList();
-            await this.refreshAttachmentCounts();
-          } catch (error) {
-            uni.showToast({ title: error.message || '上传失败', icon: 'none' });
-          } finally {
-            this.attachmentPanel = { ...this.attachmentPanel, uploading: false };
-          }
-        }
+        success: (result) => onPicked(result.tempFilePaths?.[0])
       });
     },
     isImage(item) {
@@ -877,7 +912,9 @@ export default {
 .preview-mask {
   position: fixed;
   inset: 0;
-  z-index: 20;
+  /* uni-app H5 的层级：tabBar 998、modal/toast 999。遮罩必须高于 tabBar（否则底部按钮被挡住点不到），
+     又必须等于或低于 modal（否则确认弹窗点不到），因此取 999：同值时 DOM 靠后的 modal 仍在最上面。 */
+  z-index: 999;
   display: flex;
   align-items: flex-end;
   justify-content: center;
@@ -890,13 +927,22 @@ export default {
 }
 
 .sheet {
+  display: flex;
   width: 100%;
   max-height: 78vh;
-  padding: 30rpx 28rpx 40rpx;
+  flex-direction: column;
+  /* 底部预留 tabBar 高度（uni-app H5 用 --window-bottom 暴露），否则上传按钮会被菜单栏压住。 */
+  padding: 30rpx 28rpx calc(40rpx + var(--window-bottom, 0px));
   border-radius: 30rpx 30rpx 0 0;
   background: var(--color-surface);
   box-sizing: border-box;
-  overflow-y: auto;
+
+  &__body {
+    /* 只有列表滚动，底部的上传按钮固定可见。 */
+    min-height: 0;
+    flex: 1 1 auto;
+    overflow-y: auto;
+  }
 
   &__head {
     display: flex;
@@ -982,6 +1028,7 @@ export default {
   }
 
   &__upload {
+    flex: none;
     height: 84rpx;
     margin-top: 24rpx;
     border-radius: 16rpx;

@@ -102,6 +102,22 @@ export function parseRequiredText(value, { field, maxLength }) {
   return text;
 }
 
+const SUBJECT_PATTERN = /^[a-z_]{2,24}$/;
+
+/**
+ * Validate a subject key such as `chinese`, `math` or `english`.
+ * @param {unknown} value Candidate value.
+ * @param {string} [field] Field name used in error messages.
+ * @returns {string} Validated subject key.
+ */
+export function parseSubjectKey(value, field = '学科') {
+  const subject = parseRequiredText(value, { field, maxLength: 24 });
+  if (!SUBJECT_PATTERN.test(subject)) {
+    throw new AppError(400, `${field}须为小写字母或下划线`, 'INVALID_SUBJECT');
+  }
+  return subject;
+}
+
 /**
  * Validate an optional ISO timestamp.
  * @param {unknown} value Candidate value.

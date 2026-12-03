@@ -5,6 +5,9 @@ const PORT = Number.parseInt(process.env.APP_PORT ?? '8080', 10);
 const DEFAULT_FRONTEND_PATH = fileURLToPath(
   new URL('../../client/dist', import.meta.url)
 );
+// Local development and CLI scripts keep data inside the repository.
+// Docker always overrides these with /data/* through the environment.
+const DEFAULT_DATA_ROOT = fileURLToPath(new URL('../../data/', import.meta.url));
 
 if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) {
   throw new Error('APP_PORT must be a valid TCP port');
@@ -31,9 +34,9 @@ export function getConfig() {
 
   return {
     port: PORT,
-    databasePath: path.resolve(process.env.APP_DATABASE_PATH ?? '/data/db/app.sqlite'),
-    uploadsPath: path.resolve(process.env.APP_UPLOADS_PATH ?? '/data/uploads'),
-    backupsPath: path.resolve(process.env.APP_BACKUPS_PATH ?? '/data/backups'),
+    databasePath: path.resolve(process.env.APP_DATABASE_PATH ?? path.join(DEFAULT_DATA_ROOT, 'db/app.sqlite')),
+    uploadsPath: path.resolve(process.env.APP_UPLOADS_PATH ?? path.join(DEFAULT_DATA_ROOT, 'uploads')),
+    backupsPath: path.resolve(process.env.APP_BACKUPS_PATH ?? path.join(DEFAULT_DATA_ROOT, 'backups')),
     backupHour,
     backupRetentionDays,
     sessionDurationDays,

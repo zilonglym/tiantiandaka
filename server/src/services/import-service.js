@@ -5,9 +5,12 @@ import { AppError } from '../errors.js';
 import { isDateString } from '../lib/date.js';
 import { isStoredName, resolveStoredPath } from '../lib/storage.js';
 import { writeAudit } from './audit-service.js';
+import { MAX_DAILY_QUIZ_SIZE } from './review-service.js';
 import { EXPORT_FORMAT_VERSION } from './export-service.js';
 
 const CLIENT_UUID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
+// v1 archives only carry MVP1 data; v2 adds the review loop tables.
+const SUPPORTED_FORMAT_VERSIONS = new Set([1, EXPORT_FORMAT_VERSION]);
 
 /**
  * Merge an exported archive into a child without overwriting existing records.
@@ -29,9 +32,10 @@ export async function importArchive(database, { childId, userId = null, uploadsP
   }
 
   const manifest = await readJson(zip, 'manifest.json');
-  if (manifest?.formatVersion !== EXPORT_FORMAT_VERSION) {
+  if (!SUPPORTED_FORMAT_VERSIONS.has(manifest?.formatVersion)) {
     throw new AppError(400, '导出文件版本不受支持', 'UNSUPPORTED_FORMAT');
   }
+  const hasReviewData = manifest.formatVersion >= 2;
 
   const tasks = await readJson(zip, 'daily_tasks.json', []);
   const checkins = await readJson(zip, 'checkins.json', []);
@@ -39,8 +43,22 @@ export async function importArchive(database, { childId, userId = null, uploadsP
   const journals = await readJson(zip, 'journals.json', []);
   const sports = await readJson(zip, 'sports_records.json', []);
   const attachments = await readJson(zip, 'attachments.json', []);
+  const knowledgePoints = hasReviewData ? await readJson(zip, 'knowledge_points.json', []) : [];
+  const wrongQuestions = hasReviewData ? await readJson(zip, 'wrong_questions.json', []) : [];
+  const reviewPlans = hasReviewData ? await readJson(zip, 'review_plans.json', []) : [];
+  const reviewSettings = hasReviewData ? await readJson(zip, 'review_settings.json', null) : null;
+  const quizQuestions = hasReviewData ? await readJson(zip, 'quiz_questions.json', []) : [];
+  const quizAttempts = hasReviewData ? await readJson(zip, 'quiz_attempts.json', []) : [];
+  const englishWords = hasReviewData ? await readJson(zip, 'english_words.json', []) : [];
+  const englishTemplates = hasReviewData ? await readJson(zip, 'english_week_templates.json', []) : [];
+  const trainingCheckins = hasReviewData ? await readJson(zip, 'training_checkins.json', []) : [];
+  const previewPlans = hasReviewData ? await readJson(zip, 'preview_plans.json', []) : [];
 
-  for (const collection of [tasks, checkins, ledger, journals, sports, attachments]) {
+  for (const collection of [
+    tasks, checkins, ledger, journals, sports, attachments, knowledgePoints, wrongQuestions,
+    reviewPlans, quizQuestions, quizAttempts, englishWords, englishTemplates,
+    trainingCheckins, previewPlans
+  ]) {
     if (!Array.isArray(collection)) {
       throw new AppError(400, '导出文件结构不正确', 'INVALID_ARCHIVE');
     }
@@ -54,15 +72,23 @@ export async function importArchive(database, { childId, userId = null, uploadsP
     journals: 0,
     sports: 0,
     attachments: 0,
+    knowledgePoints: 0,
+    wrongQuestions: 0,
+    reviewPlans: 0,
+    quizQuestions: 0,
+    quizAttempts: 0,
+    englishWords: 0,
+    trainingCheckins: 0,
+    previewPlans: 0,
     skipped: 0
   };
 
   const insertTask = database.prepare(`
     INSERT OR IGNORE INTO daily_tasks
-      (child_id, task_date, category, subject, title, source, client_uuid, status,
+      (child_id, task_date, category, subject, title, source, origin, client_uuid, status,
        planned_minutes, stars, stars_awarded, started_at, finished_at, duration_seconds, note,
        sort_order, created_by, created_at, updated_at, version)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   const importRows = database.transaction(() => {
@@ -74,6 +100,7 @@ export async function importArchive(database, { childId, userId = null, uploadsP
         requireShortText(task.subject, '学科', 40),
         requireShortText(task.title, '任务名称', 60),
         task.source === 'manual' ? 'manual' : 'template',
+        requireOrigin(task.origin),
         requireUuid(task.clientUuid),
         task.status === 'done' ? 'done' : 'pending',
         optionalNumber(task.plannedMinutes),
@@ -212,6 +239,23 @@ export async function importArchive(database, { childId, userId = null, uploadsP
       }
     }
 
+    importReviewLoop(database, {
+      childId,
+      userId,
+      now,
+      counts,
+      knowledgePoints,
+      wrongQuestions,
+      reviewPlans,
+      reviewSettings,
+      quizQuestions,
+      quizAttempts,
+      englishWords,
+      englishTemplates,
+      trainingCheckins,
+      previewPlans
+    });
+
     return { taskIdByUuid };
   });
 
@@ -227,6 +271,16 @@ export async function importArchive(database, { childId, userId = null, uploadsP
       .all(childId)
       .map((row) => [row.client_uuid, row.id])
   );
+  const wrongQuestionIdByUuid = new Map(
+    database.prepare('SELECT id, client_uuid FROM wrong_questions WHERE child_id = ?')
+      .all(childId)
+      .map((row) => [row.client_uuid, row.id])
+  );
+  const trainingIdByUuid = new Map(
+    database.prepare('SELECT id, client_uuid FROM training_checkins WHERE child_id = ?')
+      .all(childId)
+      .map((row) => [row.client_uuid, row.id])
+  );
 
   for (const attachment of attachments) {
     let ownerId = null;
@@ -236,6 +290,10 @@ export async function importArchive(database, { childId, userId = null, uploadsP
       ownerId = journalIdByUuid.get(attachment.ownerClientUuid) ?? null;
     } else if (attachment.ownerType === 'sports_record') {
       ownerId = sportIdByUuid.get(attachment.ownerClientUuid) ?? null;
+    } else if (attachment.ownerType === 'wrong_question') {
+      ownerId = wrongQuestionIdByUuid.get(attachment.ownerClientUuid) ?? null;
+    } else if (attachment.ownerType === 'training_checkin') {
+      ownerId = trainingIdByUuid.get(attachment.ownerClientUuid) ?? null;
     }
 
     if (attachment.ownerType !== 'day' && !ownerId) {
@@ -358,7 +416,12 @@ function requireCategory(value) {
 }
 
 function requireOwnerType(value) {
-  return ['daily_task', 'journal', 'sports_record', 'day'].includes(value) ? value : 'day';
+  return ['daily_task', 'journal', 'sports_record', 'day', 'wrong_question', 'training_checkin']
+    .includes(value) ? value : 'day';
+}
+
+function requireOrigin(value) {
+  return ['self', 'preview', 'weekly'].includes(value) ? value : 'self';
 }
 
 function clampNumber(value, min, max, defaultValue = 0) {
@@ -375,4 +438,386 @@ function optionalNumber(value) {
   }
   const parsed = Number(value);
   return Number.isFinite(parsed) ? Math.max(0, Math.round(parsed)) : null;
+}
+
+/**
+ * Restore the MVP2 review-loop tables after the base MVP1 rows are in place.
+ * @param {import('better-sqlite3').Database} database Open database connection.
+ * @param {{childId: number, userId: number|null, now: string, counts: object, knowledgePoints: object[], wrongQuestions: object[], reviewPlans: object[], reviewSettings: object|null, quizQuestions: object[], quizAttempts: object[], englishWords: object[], englishTemplates: object[], trainingCheckins: object[], previewPlans: object[]}} options Import payload.
+ * @returns {void}
+ */
+function importReviewLoop(database, {
+  childId,
+  userId,
+  now,
+  counts,
+  knowledgePoints,
+  wrongQuestions,
+  reviewPlans,
+  reviewSettings,
+  quizQuestions,
+  quizAttempts,
+  englishWords,
+  englishTemplates,
+  trainingCheckins,
+  previewPlans
+}) {
+  const insertKnowledge = database.prepare(`
+    INSERT OR IGNORE INTO knowledge_points
+      (child_id, subject, unit, title, content, mastery, status, first_learned_on, last_reviewed_on,
+       client_uuid, created_by, created_at, updated_at, version)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const point of knowledgePoints) {
+    const result = insertKnowledge.run(
+      childId,
+      requireSubject(point.subject),
+      optionalText(point.unit, 60),
+      requireShortText(point.title, '知识点标题', 120),
+      optionalText(point.content, 2000),
+      clampNumber(point.mastery, 0, 5, 3),
+      requireEnum(point.status, ['learning', 'mastered', 'archived'], 'learning'),
+      requireDate(point.firstLearnedOn, '知识点首次学习日'),
+      typeof point.lastReviewedOn === 'string' ? point.lastReviewedOn.slice(0, 30) : null,
+      requireUuid(point.clientUuid),
+      userId,
+      typeof point.createdAt === 'string' ? point.createdAt : now,
+      typeof point.updatedAt === 'string' ? point.updatedAt : now,
+      clampNumber(point.version, 1, 1_000_000, 1)
+    );
+    counts.knowledgePoints += result.changes;
+    if (!result.changes) {
+      counts.skipped += 1;
+    }
+  }
+  const knowledgeIdByUuid = new Map(
+    database.prepare('SELECT id, client_uuid FROM knowledge_points WHERE child_id = ?')
+      .all(childId)
+      .map((row) => [row.client_uuid, row.id])
+  );
+
+  const insertWrongQuestion = database.prepare(`
+    INSERT OR IGNORE INTO wrong_questions
+      (child_id, knowledge_point_id, subject, question, answer, analysis, reason, status,
+       mastery, wrong_count, last_wrong_on, client_uuid, created_by, created_at, updated_at, version)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const item of wrongQuestions) {
+    const knowledgePointId = item.knowledgePointClientUuid
+      ? knowledgeIdByUuid.get(item.knowledgePointClientUuid) ?? null
+      : null;
+    const result = insertWrongQuestion.run(
+      childId,
+      knowledgePointId,
+      requireSubject(item.subject),
+      requireShortText(item.question, '题目', 2000),
+      optionalText(item.answer, 2000),
+      optionalText(item.analysis, 2000),
+      optionalText(item.reason, 500),
+      requireEnum(item.status, ['open', 'redoing', 'mastered'], 'open'),
+      clampNumber(item.mastery, 0, 5, 2),
+      clampNumber(item.wrongCount, 0, 100_000, 1),
+      typeof item.lastWrongOn === 'string' ? item.lastWrongOn.slice(0, 10) : null,
+      requireUuid(item.clientUuid),
+      userId,
+      typeof item.createdAt === 'string' ? item.createdAt : now,
+      typeof item.updatedAt === 'string' ? item.updatedAt : now,
+      clampNumber(item.version, 1, 1_000_000, 1)
+    );
+    counts.wrongQuestions += result.changes;
+    if (!result.changes) {
+      counts.skipped += 1;
+    }
+  }
+  const wrongQuestionIdByUuid = new Map(
+    database.prepare('SELECT id, client_uuid FROM wrong_questions WHERE child_id = ?')
+      .all(childId)
+      .map((row) => [row.client_uuid, row.id])
+  );
+
+  const insertReviewPlan = database.prepare(`
+    INSERT OR IGNORE INTO review_plans
+      (child_id, target_type, target_id, stage_index, interval_days, due_on, status, result,
+       reviewed_at, client_uuid, created_by, created_at, updated_at, version)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const plan of reviewPlans) {
+    const targetType = plan.targetType === 'wrong_question' ? 'wrong_question' : 'knowledge_point';
+    const targetId = targetType === 'knowledge_point'
+      ? knowledgeIdByUuid.get(plan.targetClientUuid) ?? null
+      : wrongQuestionIdByUuid.get(plan.targetClientUuid) ?? null;
+    if (!targetId) {
+      counts.skipped += 1;
+      continue;
+    }
+    const result = insertReviewPlan.run(
+      childId,
+      targetType,
+      targetId,
+      clampNumber(plan.stageIndex, 0, 50, 0),
+      clampNumber(plan.intervalDays, 1, 365, 1),
+      requireDate(plan.dueOn, '复习到期日'),
+      requireEnum(plan.status, ['pending', 'done', 'skipped'], 'pending'),
+      plan.result === null || plan.result === undefined
+        ? null
+        : requireEnum(plan.result, ['recalled', 'partial', 'forgot'], 'partial'),
+      typeof plan.reviewedAt === 'string' ? plan.reviewedAt.slice(0, 30) : null,
+      requireUuid(plan.clientUuid),
+      userId,
+      typeof plan.createdAt === 'string' ? plan.createdAt : now,
+      typeof plan.updatedAt === 'string' ? plan.updatedAt : now,
+      clampNumber(plan.version, 1, 1_000_000, 1)
+    );
+    counts.reviewPlans += result.changes;
+    if (!result.changes) {
+      counts.skipped += 1;
+    }
+  }
+
+  if (reviewSettings) {
+    const existing = database.prepare('SELECT 1 AS found FROM review_settings WHERE child_id = ?').get(childId);
+    if (!existing) {
+      database.prepare(`
+        INSERT INTO review_settings
+          (child_id, knowledge_intervals, wrong_question_intervals, daily_quiz_size,
+           english_new_per_day, english_review_per_day, created_by, created_at, updated_at, version)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+      `).run(
+        childId,
+        sanitizeIntervals(reviewSettings.knowledgeIntervals, '1,2,4,7,15'),
+        sanitizeIntervals(reviewSettings.wrongQuestionIntervals, '1,2,4,7,15,30'),
+        clampNumber(reviewSettings.dailyQuizSize, 1, MAX_DAILY_QUIZ_SIZE, 3),
+        clampNumber(reviewSettings.englishNewPerDay, 0, 20, 3),
+        clampNumber(reviewSettings.englishReviewPerDay, 0, 20, 2),
+        userId,
+        now,
+        now
+      );
+    }
+  }
+
+  const insertWord = database.prepare(`
+    INSERT OR IGNORE INTO english_words
+      (child_id, word, meaning, example, example_translation, scope, status, wrong_count, learned_on,
+       client_uuid, created_by, created_at, updated_at, version)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const word of englishWords) {
+    const result = insertWord.run(
+      childId,
+      requireShortText(word.word, '单词', 60),
+      optionalText(word.meaning, 200),
+      optionalText(word.example, 300),
+      optionalText(word.exampleTranslation, 300),
+      requireEnum(word.scope, ['school', 'extra'], 'extra'),
+      requireEnum(word.status, ['new', 'learning', 'mastered'], 'new'),
+      clampNumber(word.wrongCount, 0, 100_000, 0),
+      typeof word.learnedOn === 'string' ? word.learnedOn.slice(0, 10) : null,
+      requireUuid(word.clientUuid),
+      userId,
+      typeof word.createdAt === 'string' ? word.createdAt : now,
+      typeof word.updatedAt === 'string' ? word.updatedAt : now,
+      clampNumber(word.version, 1, 1_000_000, 1)
+    );
+    counts.englishWords += result.changes;
+    if (!result.changes) {
+      counts.skipped += 1;
+    }
+  }
+  const wordIdByUuid = new Map(
+    database.prepare('SELECT id, client_uuid FROM english_words WHERE child_id = ?')
+      .all(childId)
+      .map((row) => [row.client_uuid, row.id])
+  );
+
+  const insertQuestion = database.prepare(`
+    INSERT OR IGNORE INTO quiz_questions
+      (child_id, knowledge_point_id, english_word_id, source, subject, type, stem, options_json,
+       answer, explanation, answered_count, wrong_count, last_wrong_on, active, client_uuid,
+       created_by, created_at, updated_at, version)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const question of quizQuestions) {
+    const knowledgePointId = question.knowledgePointClientUuid
+      ? knowledgeIdByUuid.get(question.knowledgePointClientUuid) ?? null
+      : null;
+    const type = question.type === 'fill' ? 'fill' : 'choice';
+    const options = Array.isArray(question.options)
+      ? question.options.map((option) => String(option).slice(0, 200)).slice(0, 6)
+      : [];
+    if (type === 'choice' && options.length < 2) {
+      counts.skipped += 1;
+      continue;
+    }
+    const englishWordId = question.wordClientUuid
+      ? wordIdByUuid.get(question.wordClientUuid) ?? null
+      : null;
+    const source = englishWordId ? 'word' : 'manual';
+    const result = insertQuestion.run(
+      childId,
+      knowledgePointId,
+      englishWordId,
+      source,
+      requireSubject(question.subject),
+      type,
+      requireShortText(question.stem, '题干', 2000),
+      JSON.stringify(options),
+      requireShortText(question.answer, '答案', 200),
+      optionalText(question.explanation, 2000),
+      clampNumber(question.answeredCount, 0, 1_000_000, 0),
+      clampNumber(question.wrongCount, 0, 1_000_000, 0),
+      typeof question.lastWrongOn === 'string' ? question.lastWrongOn.slice(0, 10) : null,
+      question.active === false ? 0 : 1,
+      requireUuid(question.clientUuid),
+      userId,
+      typeof question.createdAt === 'string' ? question.createdAt : now,
+      typeof question.updatedAt === 'string' ? question.updatedAt : now,
+      clampNumber(question.version, 1, 1_000_000, 1)
+    );
+    counts.quizQuestions += result.changes;
+    if (!result.changes) {
+      counts.skipped += 1;
+    }
+  }
+  const questionIdByUuid = new Map(
+    database.prepare('SELECT id, client_uuid FROM quiz_questions WHERE child_id = ?')
+      .all(childId)
+      .map((row) => [row.client_uuid, row.id])
+  );
+
+  const insertAttempt = database.prepare(`
+    INSERT OR IGNORE INTO quiz_attempts
+      (child_id, question_id, quiz_date, answer, is_correct, client_uuid, created_by, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const attempt of quizAttempts) {
+    const questionId = questionIdByUuid.get(attempt.questionClientUuid);
+    if (!questionId) {
+      counts.skipped += 1;
+      continue;
+    }
+    const result = insertAttempt.run(
+      childId,
+      questionId,
+      requireDate(attempt.quizDate, '抽检日期'),
+      optionalText(attempt.answer, 500),
+      attempt.isCorrect ? 1 : 0,
+      requireUuid(attempt.clientUuid),
+      userId,
+      typeof attempt.createdAt === 'string' ? attempt.createdAt : now
+    );
+    counts.quizAttempts += result.changes;
+    if (!result.changes) {
+      counts.skipped += 1;
+    }
+  }
+
+  const insertTemplate = database.prepare(`
+    INSERT OR IGNORE INTO english_week_templates
+      (child_id, kind, weekday, title, main_task, method, minutes, created_by, created_at, updated_at, version)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+  `);
+  for (const template of englishTemplates) {
+    insertTemplate.run(
+      childId,
+      requireEnum(template.kind, ['study', 'morning'], 'study'),
+      clampNumber(template.weekday, 0, 6, 0),
+      requireShortText(template.title, '模板标题', 80),
+      optionalText(template.mainTask, 300),
+      optionalText(template.method, 300),
+      clampNumber(template.minutes, 0, 240, 0),
+      userId,
+      now,
+      now
+    );
+  }
+
+  const insertTraining = database.prepare(`
+    INSERT OR IGNORE INTO training_checkins
+      (child_id, checkin_date, teacher_content, note, client_uuid, created_by, created_at, updated_at, version)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const checkin of trainingCheckins) {
+    const result = insertTraining.run(
+      childId,
+      requireDate(checkin.date, '培训打卡日期'),
+      optionalText(checkin.teacherContent, 2000),
+      optionalText(checkin.note, 1000),
+      requireUuid(checkin.clientUuid),
+      userId,
+      typeof checkin.createdAt === 'string' ? checkin.createdAt : now,
+      typeof checkin.updatedAt === 'string' ? checkin.updatedAt : now,
+      clampNumber(checkin.version, 1, 1_000_000, 1)
+    );
+    counts.trainingCheckins += result.changes;
+    if (!result.changes) {
+      counts.skipped += 1;
+    }
+  }
+
+  const insertPreview = database.prepare(`
+    INSERT OR IGNORE INTO preview_plans
+      (child_id, subject, grade, textbook, unit, lesson, objectives, tasks_json, plan_date,
+       status, client_uuid, created_by, created_at, updated_at, version)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const plan of previewPlans) {
+    const tasks = Array.isArray(plan.tasks)
+      ? plan.tasks
+        .map((task) => ({
+          title: optionalText(task?.title, 80),
+          minutes: clampNumber(task?.minutes, 1, 180, 10)
+        }))
+        .filter((task) => task.title)
+        .slice(0, 12)
+      : [];
+    const result = insertPreview.run(
+      childId,
+      requireSubject(plan.subject),
+      optionalText(plan.grade, 40),
+      optionalText(plan.textbook, 40),
+      optionalText(plan.unit, 60),
+      requireShortText(plan.lesson, '课文/课次', 120),
+      optionalText(plan.objectives, 1000),
+      JSON.stringify(tasks),
+      requireDate(plan.planDate, '预习计划日期'),
+      requireEnum(plan.status, ['draft', 'applied'], 'draft'),
+      requireUuid(plan.clientUuid),
+      userId,
+      typeof plan.createdAt === 'string' ? plan.createdAt : now,
+      typeof plan.updatedAt === 'string' ? plan.updatedAt : now,
+      clampNumber(plan.version, 1, 1_000_000, 1)
+    );
+    counts.previewPlans += result.changes;
+    if (!result.changes) {
+      counts.skipped += 1;
+    }
+  }
+}
+
+function optionalText(value, maxLength) {
+  if (typeof value !== 'string') {
+    return '';
+  }
+  return value.trim().slice(0, maxLength);
+}
+
+function requireSubject(value) {
+  const text = typeof value === 'string' ? value.trim() : '';
+  return /^[a-z_]{2,24}$/.test(text) ? text : 'custom';
+}
+
+function requireEnum(value, allowed, defaultValue) {
+  return allowed.includes(value) ? value : defaultValue;
+}
+
+function sanitizeIntervals(value, fallback) {
+  const source = typeof value === 'string' ? value.split(',') : Array.isArray(value) ? value : [];
+  const intervals = source
+    .map((item) => Number(String(item).trim()))
+    .filter((item) => Number.isInteger(item) && item >= 1 && item <= 365);
+  if (!intervals.length) {
+    return fallback;
+  }
+  return [...new Set(intervals)].sort((left, right) => left - right).slice(0, 12).join(',');
 }

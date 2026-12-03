@@ -44,7 +44,7 @@
       </button>
       <text v-if="isDone" class="task-item__duration">{{ durationText }}</text>
       <button class="task-item__button task-item__button--ghost" size="mini" @tap="$emit('open-attachments', task)">
-        附件{{ attachmentCount ? ` ${attachmentCount}` : '' }}
+        📎 附件{{ attachmentCount ? ` ${attachmentCount}` : '' }}
       </button>
       <button
         v-if="isDone"

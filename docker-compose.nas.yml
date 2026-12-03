@@ -1,0 +1,9 @@
+# 飞牛 OS（或无法直连 Docker Hub 的 NAS）部署覆盖文件。
+# npm run deploy 会把它写入 NAS 的 docker-compose.override.yml（Compose 自动合并）。
+# 作用：把代码目录以只读方式挂进容器，日常更新只需同步 server/src、server/scripts、client/dist。
+services:
+  app:
+    volumes:
+      - ./server/src:/app/server/src:ro
+      - ./server/scripts:/app/server/scripts:ro
+      - ./client/dist:/app/client/dist:ro

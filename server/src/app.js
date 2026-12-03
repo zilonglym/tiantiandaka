@@ -1,3 +1,4 @@
+import compression from 'compression';
 import express, { Router } from 'express';
 import helmet from 'helmet';
 import path from 'node:path';
@@ -8,7 +9,10 @@ import { AppError } from './errors.js';
 import { requireChildAccess } from './middleware/child-access.js';
 import { createAttachmentRouter } from './routes/attachment-routes.js';
 import { createDataRouter } from './routes/data-routes.js';
+import { createEnglishRouter } from './routes/english-routes.js';
 import { createRecordRouter } from './routes/record-routes.js';
+import { createReviewRouter } from './routes/review-routes.js';
+import { createTrainingRouter } from './routes/training-routes.js';
 import { createWorkspaceRouter } from './routes/workspace-routes.js';
 
 /**
@@ -29,22 +33,33 @@ export function createApp(database, {
     contentSecurityPolicy: {
       directives: {
         // Authenticated attachment previews use short-lived blob URLs.
-        imgSrc: ["'self'", 'data:', 'blob:']
+        imgSrc: ["'self'", 'data:', 'blob:'],
+        // The app is served over plain HTTP on a private LAN; upgrading to HTTPS
+        // breaks every asset request on non-localhost origins.
+        upgradeInsecureRequests: null
       }
     }
   }));
   app.use(express.json({ limit: '1mb' }));
+  // A cold load pulls ~260 KB of JS/CSS over the LAN Wi-Fi; gzip cuts that to ~75 KB.
+  app.use(compression({ threshold: 1024 }));
   app.use((request, response, next) => {
     const startedAt = Date.now();
     const requestPath = request.originalUrl.split('?')[0];
     response.on('finish', () => {
-      console.info(JSON.stringify({
+      const durationMs = Date.now() - startedAt;
+      const entry = {
         event: 'http_request',
         method: request.method,
         path: requestPath,
         status: response.statusCode,
-        durationMs: Date.now() - startedAt
-      }));
+        durationMs,
+        ip: request.ip
+      };
+      if (durationMs > 500) {
+        entry.slow = true;
+      }
+      console.info(JSON.stringify(entry));
     });
     next();
   });
@@ -74,6 +89,9 @@ export function createApp(database, {
   childRouter.use(createWorkspaceRouter(database, { uploadsPath }));
   childRouter.use(createRecordRouter(database, { uploadsPath }));
   childRouter.use(createAttachmentRouter(database, { uploadsPath }));
+  childRouter.use(createReviewRouter(database, { uploadsPath }));
+  childRouter.use(createEnglishRouter(database));
+  childRouter.use(createTrainingRouter(database, { uploadsPath }));
   childRouter.use(createDataRouter(database, { uploadsPath, appVersion }));
   app.use('/api/children/:childId', requireAuth(database), childRouter);
 
@@ -82,7 +100,13 @@ export function createApp(database, {
   });
 
   if (frontendPath) {
-    app.use(express.static(frontendPath, { index: false, maxAge: '1h' }));
+    // Vite fingerprints everything under /assets, so those files never change for a given URL.
+    app.use('/assets', express.static(path.join(frontendPath, 'assets'), {
+      index: false,
+      immutable: true,
+      maxAge: '365d'
+    }));
+    app.use(express.static(frontendPath, { index: false, maxAge: 0 }));
     app.use((request, response, next) => {
       if (request.method !== 'GET' || request.path.startsWith('/api/')) {
         return next();

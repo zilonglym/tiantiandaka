@@ -3,32 +3,80 @@
     {
       "path": "pages/login/index",
       "style": {
-        "navigationStyle": "custom"
+        "navigationStyle": "custom",
+        "navigationBarTitleText": "登录 · 天天的小目标工作台"
       }
     },
     {
       "path": "pages/home/index",
       "style": {
         "navigationStyle": "custom",
-        "enablePullDownRefresh": true
+        "enablePullDownRefresh": true,
+        "navigationBarTitleText": "今日工作台"
       }
     },
     {
       "path": "pages/stats/index",
       "style": {
-        "navigationStyle": "custom"
+        "navigationStyle": "custom",
+        "navigationBarTitleText": "统计"
       }
     },
     {
       "path": "pages/records/index",
       "style": {
-        "navigationStyle": "custom"
+        "navigationStyle": "custom",
+        "navigationBarTitleText": "成长记录"
       }
     },
     {
       "path": "pages/data/index",
       "style": {
-        "navigationStyle": "custom"
+        "navigationStyle": "custom",
+        "navigationBarTitleText": "数据与账号"
+      }
+    },
+    {
+      "path": "pages/review/index",
+      "style": {
+        "navigationStyle": "custom",
+        "navigationBarTitleText": "复习闭环",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/knowledge/index",
+      "style": {
+        "navigationStyle": "custom",
+        "navigationBarTitleText": "知识点与错题"
+      }
+    },
+    {
+      "path": "pages/english/index",
+      "style": {
+        "navigationStyle": "custom",
+        "navigationBarTitleText": "英语单词与周计划"
+      }
+    },
+    {
+      "path": "pages/training/index",
+      "style": {
+        "navigationStyle": "custom",
+        "navigationBarTitleText": "语文课外培训打卡"
+      }
+    },
+    {
+      "path": "pages/preview/index",
+      "style": {
+        "navigationStyle": "custom",
+        "navigationBarTitleText": "预习计划"
+      }
+    },
+    {
+      "path": "pages/words/index",
+      "style": {
+        "navigationStyle": "custom",
+        "navigationBarTitleText": "单词维护"
       }
     }
   ],
@@ -42,6 +90,10 @@
       {
         "pagePath": "pages/home/index",
         "text": "今日"
+      },
+      {
+        "pagePath": "pages/review/index",
+        "text": "复习"
       },
       {
         "pagePath": "pages/stats/index",
@@ -60,6 +112,7 @@
   "globalStyle": {
     "backgroundColor": "#f5f8ee",
     "navigationBarBackgroundColor": "#f5f8ee",
-    "navigationBarTextStyle": "black"
+    "navigationBarTextStyle": "black",
+    "navigationBarTitleText": "天天的小目标工作台"
   }
 }

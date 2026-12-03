@@ -8,12 +8,16 @@
   },
   "scripts": {
     "start": "node src/index.js",
-    "dev": "node --watch src/index.js",
+    "dev": "node --watch --inspect src/index.js",
     "bootstrap": "node scripts/bootstrap-account.js",
-    "test": "node --test"
+    "test": "node --test",
+    "reset-password": "node scripts/reset-password.js",
+    "words:check": "node scripts/fix-invalid-words.js",
+    "words:fix": "node scripts/fix-invalid-words.js --apply"
   },
   "dependencies": {
     "better-sqlite3": "^12.4.1",
+    "compression": "^1.8.2",
     "express": "^5.3.0",
     "express-rate-limit": "^8.2.1",
     "helmet": "^8.1.0",

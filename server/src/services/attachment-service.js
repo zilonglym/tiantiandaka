@@ -23,7 +23,9 @@ export const ALLOWED_MIME_TYPES = new Map([
 const OWNER_TABLES = {
   daily_task: 'daily_tasks',
   journal: 'journals',
-  sports_record: 'sports_records'
+  sports_record: 'sports_records',
+  wrong_question: 'wrong_questions',
+  training_checkin: 'training_checkins'
 };
 
 /**

@@ -2,6 +2,7 @@ node_modules/
 client/dist/
 data/
 .env
+.env.deploy
 .DS_Store
 npm-debug.log*
 

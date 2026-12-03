@@ -8,8 +8,12 @@
   "scripts": {
     "dev:server": "npm run dev --workspace server",
     "dev:client": "npm run dev --workspace client",
+    "dev": "bash scripts/dev.sh",
     "build": "npm run build --workspace client",
-    "test": "npm run test --workspace server"
+    "test": "npm run test --workspace server",
+    "ci": "bash scripts/ci.sh",
+    "deploy": "bash scripts/deploy-nas.sh",
+    "deploy:setup": "bash scripts/setup-nas-ssh.sh",
+    "deploy:image": "bash scripts/build-image.sh"
   }
 }
-

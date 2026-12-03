@@ -17,8 +17,29 @@ export const SUBJECT_META = {
   morning_reading: { label: '早读', icon: '🌅', color: '#d99a2b' },
   english_class: { label: '英语课', icon: '🏫', color: '#5b7fd1' },
   picture_book: { label: '绘本', icon: '📕', color: '#7aa54b' },
+  weekly_plan: { label: '英语周计划', icon: '🗓️', color: '#5b7fd1' },
   custom: { label: '自定义', icon: '⭐', color: '#7a8b84' }
 };
+
+export const SUBJECT_OPTIONS = [
+  { value: 'chinese', label: '语文' },
+  { value: 'math', label: '数学' },
+  { value: 'english', label: '英语' },
+  { value: 'science', label: '科学' },
+  { value: 'custom', label: '其他' }
+];
+
+export const REVIEW_RESULTS = [
+  { value: 'recalled', label: '记住了', tone: 'success' },
+  { value: 'partial', label: '有点模糊', tone: 'warning' },
+  { value: 'forgot', label: '忘了', tone: 'danger' }
+];
+
+export const WRONG_QUESTION_STATUSES = [
+  { value: 'open', label: '未掌握' },
+  { value: 'redoing', label: '重做中' },
+  { value: 'mastered', label: '已掌握' }
+];
 
 export const STATS_RANGES = [
   { days: 7, label: '近 7 天' },
