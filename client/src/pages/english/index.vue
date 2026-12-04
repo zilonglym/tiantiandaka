@@ -19,6 +19,7 @@
           <view class="word-row__main">
             <text class="word-row__text">{{ word.word }}</text>
             <text v-if="word.pos" class="word-row__meaning">{{ word.pos }}</text>
+            <text v-if="word.categoryName" class="word-row__meaning">{{ word.categoryName }}</text>
             <text class="word-row__meaning">{{ word.meaning || '（未填释义）' }}</text>
             <text v-if="word.example" class="word-row__example">{{ word.example }}</text>
           </view>
@@ -136,6 +137,7 @@
           <view class="word-row__main">
             <text class="word-row__text">{{ word.word }}</text>
             <text v-if="word.pos" class="word-row__meaning">{{ word.pos }}</text>
+            <text v-if="word.categoryName" class="word-row__meaning">{{ word.categoryName }}</text>
             <text class="word-row__meaning">{{ word.meaning || '（未填释义）' }}</text>
           </view>
           <text class="word-row__tag">{{ statusLabel(word.status) }}</text>
@@ -156,6 +158,7 @@ import {
   generateWeekTasks,
   getDailyWords,
   importWords,
+  listWordCategories,
   listWeekTemplates,
   listWords,
   updateWord
@@ -174,6 +177,7 @@ export default {
       errorMessage: '',
       daily: { newWords: [], reviewWords: [], quota: { newPerDay: 3, reviewPerDay: 2 } },
       words: [],
+      wordCategories: [],
       studyTemplates: [],
       morningTemplates: [],
       importText: '',
@@ -201,13 +205,13 @@ export default {
   computed: {
     importFormatHint() {
       return this.importFormat === 'json'
-        ? 'JSON 数组，支持 word、pos/词性、meaning、example、exampleTranslation'
-        : '每行一个：单词,释义,词性,例句,例句翻译；词组可填词组';
+        ? 'JSON 数组，支持 word、pos/词性、categoryCode/分类代码、meaning、example、exampleTranslation'
+        : '每行一个：单词,释义,词性,二级分类代码,例句,例句翻译；分类可留空';
     },
     importPlaceholder() {
       return this.importFormat === 'json'
-        ? '[{"word":"apple","pos":"名词","meaning":"苹果","example":"I eat an apple, every day.","exampleTranslation":"我每天吃一个苹果。"},{"word":"good morning","pos":"词组","meaning":"早上好"}]'
-        : 'apple,苹果,名词,I eat an apple every day,我每天吃一个苹果\nbanana,香蕉,名词\ngood morning,早上好,词组';
+        ? '[{"word":"apple","pos":"名词","categoryCode":"C01-01","meaning":"苹果","example":"I eat an apple, every day.","exampleTranslation":"我每天吃一个苹果。"},{"word":"good morning","pos":"词组","meaning":"早上好"}]'
+        : 'apple,苹果,名词,C01-01,I eat an apple every day,我每天吃一个苹果\nbanana,香蕉,名词,C01-01\ngood morning,早上好,词组';
     },
     todayWords() {
       return [...this.daily.newWords, ...this.daily.reviewWords];
@@ -231,6 +235,7 @@ export default {
         const active = children.find((child) => child.id === stored) ?? children[0];
         this.activeChildId = active.id;
         setActiveChildId(active.id);
+        this.wordCategories = await listWordCategories(this.activeChildId);
         await this.reload();
       } catch (error) {
         this.errorMessage = error.message || '加载失败';
@@ -287,14 +292,16 @@ export default {
           {
             word: 'apple',
             pos: '名词',
+            categoryCode: 'C01-01',
             meaning: '苹果',
             example: 'I eat an apple, and it tastes sweet.',
             exampleTranslation: '我吃一个苹果，它很甜。'
           },
-          { word: 'banana', pos: '名词', meaning: '香蕉', example: 'Monkeys like bananas.', exampleTranslation: '猴子喜欢香蕉。' },
+          { word: 'banana', pos: '名词', categoryCode: 'C01-01', meaning: '香蕉', example: 'Monkeys like bananas.', exampleTranslation: '猴子喜欢香蕉。' },
           { word: 'good morning', pos: '词组', meaning: '早上好' }
         ], null, 2)
-        : 'apple,苹果,名词,I eat an apple every day,我每天吃一个苹果\nbanana,香蕉,名词\ngood morning,早上好,词组';
+        : 'apple,苹果,名词,C01-01,I eat an apple every day,我每天吃一个苹果\nbanana,香蕉,名词,C01-01\n' +
+          'good morning,早上好,词组';
     },
     async submitImport() {
       if (!this.importText.trim()) {

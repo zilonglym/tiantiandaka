@@ -6,6 +6,7 @@
 - **MVP1：已实现并通过验证。** `npm test` 22/22 通过，H5 构建成功，`npm audit --omit=dev` 为 0 项；容器内验证了工作台生成、打卡计时、星账本、附件上传与预览、统计、运动记录、导出/导入、重启持久化以及空环境恢复。
 - MVP1 前端为 uni-app + Vue 3 H5，包含今日、统计、记录、数据四个 tab；原生 iOS/Android 打包暂不属于本阶段。
 - **MVP2：已实现。** `npm test` 38/38 通过，H5 构建成功；新增迁移 003（10 张表 + 附件归属扩展 + `daily_tasks.origin`），后端服务 `review-service` / `knowledge-service` / `quiz-service` / `english-service` / `training-service` / `preview-service`，前端新增「复习」tab 与知识点、英语、培训、预习四个页面；导出格式升级到 version 2 并向下兼容 v1。
+- **英语单词扩展：** `english_words` 保存词性与二级分类代码，词组默认词性为「词组」；文本/JSON 两种导入和维护页均支持。分类字典由 Excel 的一级/二级分类编码及名称初始化，示例词不进入生产数据；选择题释义干扰项按分类多样化。
 - 首个孩子与账号通过管理员初始化命令创建；哥哥和弟弟各使用独立账号，仍没有自助注册或密码找回。
 - 架构、数据库关系、API、安全边界、配置和恢复步骤记录在 [架构与数据设计](./docs/架构与数据设计.md)；部署及开发步骤记录在 [README](./README.md)。
 

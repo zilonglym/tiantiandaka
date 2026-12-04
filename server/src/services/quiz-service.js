@@ -622,22 +622,45 @@ function buildWordQuestion({ word, siblings }) {
     };
   }
 
-  const distractors = [];
-  for (const row of siblings) {
-    if (row.id === word.id) {
+  const candidates = siblings
+    .filter((row) => row.id !== word.id && row.meaning?.trim() && row.meaning.trim() !== meaning)
+    .reduce((unique, row) => (
+      unique.some((candidate) => candidate.meaning.trim() === row.meaning.trim())
+        ? unique
+        : [...unique, row]
+    ), []);
+  const shuffledCandidates = shuffledOptions(
+    candidates,
+    `distractors:${word.id}:${word.word}:${word.meaning}:${word.category_code ?? ''}`
+  );
+  const categoryParent = word.category_parent_code ?? null;
+  const selected = [];
+  const addCandidate = (candidate) => {
+    if (candidate && selected.length < MAX_OPTIONS_PER_WORD_QUESTION - 1) {
+      selected.push(candidate);
+    }
+  };
+  if (categoryParent) {
+    addCandidate(shuffledCandidates.find((row) => row.category_parent_code === categoryParent));
+  }
+
+  const groupedCandidates = new Map();
+  for (const candidate of shuffledCandidates) {
+    const group = candidate.category_parent_code ?? candidate.category_code ?? null;
+    if (!group || group === categoryParent || selected.includes(candidate)) {
       continue;
     }
-    const candidate = (row.meaning || '').trim();
-    if (!candidate || candidate === meaning) {
-      continue;
-    }
-    if (!distractors.includes(candidate)) {
-      distractors.push(candidate);
-    }
-    if (distractors.length >= MAX_OPTIONS_PER_WORD_QUESTION - 1) {
-      break;
+    if (!groupedCandidates.has(group)) {
+      groupedCandidates.set(group, candidate);
     }
   }
+  for (const candidate of groupedCandidates.values()) {
+    addCandidate(candidate);
+  }
+  for (const candidate of shuffledCandidates) {
+    addCandidate(candidate);
+  }
+  const distractors = selected.map((row) => row.meaning.trim());
 
   if (distractors.length >= 1 && word.id % 2 === 0) {
     return {
@@ -679,7 +702,11 @@ function buildWordQuestion({ word, siblings }) {
  */
 export function syncWordQuizQuestion(database, { childId, wordId, userId = null }) {
   const word = database.prepare(
-    'SELECT * FROM english_words WHERE id = ? AND child_id = ?'
+    `SELECT english_words.*, category.parent_code AS category_parent_code
+     FROM english_words
+     LEFT JOIN english_word_categories AS category
+       ON category.code = english_words.category_code AND category.level = 2
+     WHERE english_words.id = ? AND english_words.child_id = ?`
   ).get(wordId, childId);
   if (!word) {
     database.prepare('DELETE FROM quiz_questions WHERE child_id = ? AND english_word_id = ?')
@@ -692,7 +719,14 @@ export function syncWordQuizQuestion(database, { childId, wordId, userId = null 
   ).get(childId, wordId);
   const active = word.status === 'mastered' ? 0 : 1;
   const siblings = database.prepare(
-    'SELECT id, word, meaning FROM english_words WHERE child_id = ? ORDER BY id LIMIT 200'
+    `SELECT english_words.id, english_words.word, english_words.meaning,
+            english_words.category_code, category.parent_code AS category_parent_code
+     FROM english_words
+     LEFT JOIN english_word_categories AS category
+       ON category.code = english_words.category_code AND category.level = 2
+     WHERE english_words.child_id = ?
+     ORDER BY english_words.id
+     LIMIT 200`
   ).all(childId);
   const draft = buildWordQuestion({ word, siblings });
   const explanation = [word.example, word.example_translation].filter(Boolean).join(' — ');

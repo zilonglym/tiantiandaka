@@ -338,6 +338,7 @@ export async function buildExportArchive(database, {
     clientUuid: row.client_uuid,
     word: row.word,
     pos: row.pos ?? '',
+    categoryCode: row.category_code ?? '',
     meaning: row.meaning,
     example: row.example,
     exampleTranslation: row.example_translation,

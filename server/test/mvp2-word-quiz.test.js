@@ -95,6 +95,65 @@ test('word imports support pos in text and JSON formats and infer phrases', asyn
   assert.equal(updated.body.data.find((word) => word.id === apple.id).pos, 'noun');
 });
 
+test('English word categories are seeded without sample words and supported by both imports', async () => {
+  const categories = await request(app)
+    .get(`/api/children/${childId}/english/categories`)
+    .set(auth())
+    .expect(200);
+  assert.equal(categories.body.data.filter((category) => category.level === 1).length, 20);
+  assert.equal(categories.body.data.filter((category) => category.level === 2).length, 63);
+  assert.ok(categories.body.data.some((category) => category.code === 'C04-01'));
+  assert.ok(categories.body.data.every((category) => !('exampleWord' in category)));
+  const initialWords = await request(app)
+    .get(`/api/children/${childId}/english/words`)
+    .set(auth())
+    .expect(200);
+  assert.equal(initialWords.body.data.length, 0, 'Excel example words must not be seeded');
+
+  await importWords('apple,苹果,名词,C01-01,I eat an apple,我吃一个苹果');
+  await request(app)
+    .post(`/api/children/${childId}/english/words/import`)
+    .set(auth())
+    .send({
+      format: 'json',
+      scope: 'extra',
+      text: JSON.stringify([
+        { word: 'banana', pos: '名词', categoryCode: 'C01-01', meaning: '香蕉' },
+        { word: 'good morning', pos: '词组', category: 'C01-06', meaning: '早上好' }
+      ])
+    })
+    .expect(200);
+
+  const words = await request(app)
+    .get(`/api/children/${childId}/english/words`)
+    .set(auth())
+    .expect(200);
+  const apple = words.body.data.find((word) => word.word === 'apple');
+  const banana = words.body.data.find((word) => word.word === 'banana');
+  const phrase = words.body.data.find((word) => word.word === 'good morning');
+  assert.equal(apple.categoryCode, 'C01-01');
+  assert.equal(apple.categoryName, '水果 fruits');
+  assert.equal(banana.categoryCode, 'C01-01');
+  assert.equal(phrase.categoryCode, 'C01-06');
+
+  await request(app)
+    .patch(`/api/children/${childId}/english/words/${banana.id}`)
+    .set(auth())
+    .send({ categoryCode: 'C02-01', version: banana.version })
+    .expect(200);
+
+  const invalid = await request(app)
+    .post(`/api/children/${childId}/english/words/import`)
+    .set(auth())
+    .send({
+      format: 'json',
+      scope: 'extra',
+      text: JSON.stringify([{ word: 'pear', categoryCode: 'C99-99', meaning: '梨' }])
+    })
+    .expect(400);
+  assert.equal(invalid.body.code, 'INVALID_WORD_CATEGORY');
+});
+
 async function importWords(text) {
   return request(app)
     .post(`/api/children/${childId}/english/words/import`)
@@ -181,6 +240,43 @@ test('word choices are shuffled, unique and only used with enough real distracto
     .set(auth())
     .send({ meaning: '', version: cat.version })
     .expect(200);
+});
+
+test('word choice distractors use categories to vary meanings across semantic groups', async () => {
+  await request(app)
+    .post(`/api/children/${childId}/english/words/import`)
+    .set(auth())
+    .send({
+      format: 'json',
+      scope: 'extra',
+      text: JSON.stringify([
+        { word: 'shoulder', meaning: '肩膀', categoryCode: 'C04-01' },
+        { word: 'bone', meaning: '骨头', categoryCode: 'C04-01' },
+        { word: 'elbow', meaning: '肘部', categoryCode: 'C04-01' },
+        { word: 'orange', meaning: '橙色', categoryCode: 'C11-01' },
+        { word: 'school', meaning: '学校', categoryCode: 'C13-01' },
+        { word: 'chair', meaning: '椅子', categoryCode: 'C05-01' }
+      ])
+    })
+    .expect(200);
+
+  const words = await request(app)
+    .get(`/api/children/${childId}/english/words`)
+    .set(auth())
+    .expect(200);
+  const bank = await request(app)
+    .get(`/api/children/${childId}/quiz/questions`)
+    .set(auth())
+    .expect(200);
+  const shoulder = words.body.data.find((word) => word.word === 'shoulder');
+  const shoulderQuestion = bank.body.data.find((question) => question.englishWordId === shoulder.id);
+  assert.equal(shoulderQuestion.type, 'choice');
+  const distractorMeanings = shoulderQuestion.options.filter((option) => option !== shoulder.meaning);
+  const distractorCategoryParents = new Set(distractorMeanings.map((meaning) => {
+    const distractor = words.body.data.find((word) => word.meaning === meaning);
+    return distractor.categoryCode.slice(0, 3);
+  }));
+  assert.ok(distractorCategoryParents.size >= 3, 'all three distractors should not come from body parts');
 });
 
 test('a completed daily quiz can be repeated in a new round without erasing prior answers', async () => {
@@ -473,7 +569,7 @@ test('review words are attached once some words are already learning', async () 
 });
 
 test('backups keep the word to question link', async () => {
-  await importWords('apple,苹果\nbanana,香蕉\ncherry,樱桃');
+  await importWords('apple,苹果,名词,C01-01\nbanana,香蕉\ncherry,樱桃');
 
   const archive = await request(app)
     .get(`/api/children/${childId}/export`)
@@ -505,6 +601,14 @@ test('backups keep the word to question link', async () => {
     .expect(200);
   assert.equal(imported.body.data.englishWords, 3);
   assert.equal(imported.body.data.quizQuestions, 3);
+
+  const restoredWords = await request(app)
+    .get(`/api/children/${sibling.childId}/english/words`)
+    .set(siblingAuth)
+    .expect(200);
+  const restoredApple = restoredWords.body.data.find((word) => word.word === 'apple');
+  assert.equal(restoredApple.pos, '名词');
+  assert.equal(restoredApple.categoryCode, 'C01-01');
 
   const bank = await request(app)
     .get(`/api/children/${sibling.childId}/quiz/questions`)

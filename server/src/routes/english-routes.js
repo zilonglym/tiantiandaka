@@ -8,6 +8,7 @@ import {
   getDailyWords,
   getMorningReading,
   importWords,
+  listWordCategories,
   listWeekTemplates,
   listWords,
   updateWeekTemplate,
@@ -21,6 +22,14 @@ import {
  */
 export function createEnglishRouter(database) {
   const router = Router();
+
+  router.get('/english/categories', (_request, response) => {
+    response.json({
+      code: 200,
+      message: 'ok',
+      data: listWordCategories(database)
+    });
+  });
 
   router.get('/english/words', (request, response) => {
     response.json({

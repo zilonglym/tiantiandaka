@@ -598,15 +598,22 @@ function importReviewLoop(database, {
 
   const insertWord = database.prepare(`
     INSERT OR IGNORE INTO english_words
-      (child_id, word, pos, meaning, example, example_translation, scope, status, wrong_count, learned_on,
+      (child_id, word, pos, category_code, meaning, example, example_translation, scope, status, wrong_count, learned_on,
        client_uuid, created_by, created_at, updated_at, version)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   for (const word of englishWords) {
+    const categoryCode = typeof word.categoryCode === 'string' ? word.categoryCode.trim() : '';
+    if (categoryCode && !database.prepare(
+      'SELECT 1 AS found FROM english_word_categories WHERE code = ? AND level = 2'
+    ).get(categoryCode)) {
+      throw new AppError(400, '备份中的单词分类不存在', 'INVALID_ARCHIVE');
+    }
     const result = insertWord.run(
       childId,
       requireShortText(word.word, '单词', 60),
       typeof word.pos === 'string' ? word.pos.slice(0, 20) : (String(word.word ?? '').includes(' ') ? '词组' : ''),
+      categoryCode || null,
       optionalText(word.meaning, 200),
       optionalText(word.example, 300),
       optionalText(word.exampleTranslation, 300),

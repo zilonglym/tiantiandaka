@@ -84,6 +84,7 @@
           />
           <text v-else class="word-card__word">{{ word.word }}</text>
           <text v-if="word.pos" class="word-card__pos">{{ word.pos }}</text>
+          <text v-if="word.categoryName" class="word-card__pos">{{ word.categoryName }}</text>
           <text class="word-card__status">{{ statusLabel(word.status) }}</text>
           <text v-if="isBroken(word)" class="word-card__flag">待修</text>
         </view>
@@ -105,6 +106,16 @@
             auto-height
             @input="draft.meaning = $event.detail.value"
           />
+          <picker
+            mode="selector"
+            :range="categoryLabels"
+            :value="draft.categoryIndex"
+            @change="draft.categoryIndex = Number($event.detail.value)"
+          >
+            <view class="word-card__picker">
+              分类：{{ categoryLabels[draft.categoryIndex] }}
+            </view>
+          </picker>
           <textarea
             class="word-card__input word-card__input--example"
             :value="draft.example"
@@ -168,7 +179,12 @@ import AppHeader from '../../components/app-header/app-header.vue';
 import EmptyState from '../../components/empty-state/empty-state.vue';
 import StatusBanner from '../../components/status-banner/status-banner.vue';
 import { getCurrentUser } from '../../api/auth-api.js';
-import { deleteWord, listWords, updateWord } from '../../api/english-api.js';
+import {
+  deleteWord,
+  listWordCategories,
+  listWords,
+  updateWord
+} from '../../api/english-api.js';
 import { getActiveChildId, setActiveChildId } from '../../utils/request.js';
 
 const STATUS_OPTIONS = [
@@ -192,6 +208,7 @@ export default {
       loading: true,
       errorMessage: '',
       words: [],
+      wordCategories: [],
       query: '',
       searchTimer: null,
       statusFilter: '',
@@ -205,11 +222,30 @@ export default {
       statusLabels: STATUS_OPTIONS.map((option) => option.label),
       scopeLabels: SCOPE_OPTIONS.map((option) => option.label),
       editingId: 0,
-      draft: { word: '', pos: '', meaning: '', example: '', exampleTranslation: '', scopeIndex: 0, statusIndex: 0 },
+      draft: {
+        word: '',
+        pos: '',
+        meaning: '',
+        categoryCode: '',
+        categoryIndex: 0,
+        example: '',
+        exampleTranslation: '',
+        scopeIndex: 0,
+        statusIndex: 0
+      },
       saving: false
     };
   },
   computed: {
+    categoryOptions() {
+      return this.wordCategories.filter((category) => category.level === 2);
+    },
+    categoryLabels() {
+      return [
+        '未分类',
+        ...this.categoryOptions.map((category) => `${category.parentName} / ${category.name}`)
+      ];
+    },
     stats() {
       return {
         total: this.words.length,
@@ -241,6 +277,7 @@ export default {
         const active = children.find((child) => child.id === stored) ?? children[0];
         this.activeChildId = active.id;
         setActiveChildId(active.id);
+        this.wordCategories = await listWordCategories(this.activeChildId);
         await this.reload();
       } catch (error) {
         this.errorMessage = error.message || '加载失败';
@@ -305,6 +342,11 @@ export default {
       this.draft = {
         word: word.word,
         pos: word.pos || '',
+        categoryCode: word.categoryCode || '',
+        categoryIndex: Math.max(
+          0,
+          this.categoryOptions.findIndex((category) => category.code === word.categoryCode) + 1
+        ),
         meaning: word.meaning,
         example: word.example,
         exampleTranslation: word.exampleTranslation,
@@ -325,6 +367,7 @@ export default {
         await updateWord(this.activeChildId, word.id, {
           word: this.draft.word.trim(),
           pos: this.draft.pos.trim(),
+          categoryCode: this.categoryOptions[this.draft.categoryIndex - 1]?.code ?? '',
           meaning: this.draft.meaning,
           example: this.draft.example,
           exampleTranslation: this.draft.exampleTranslation,

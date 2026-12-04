@@ -146,6 +146,8 @@ export function toWordJson(row) {
     id: row.id,
     word: row.word,
     pos: row.pos ?? '',
+    categoryCode: row.category_code ?? '',
+    categoryName: row.category_name ?? '',
     meaning: row.meaning,
     example: row.example,
     exampleTranslation: row.example_translation,
@@ -158,6 +160,37 @@ export function toWordJson(row) {
     updatedAt: row.updated_at,
     version: row.version
   };
+}
+
+export function listWordCategories(database) {
+  return database.prepare(`
+    SELECT category.code, category.name, category.parent_code,
+           parent.name AS parent_name, category.level
+    FROM english_word_categories AS category
+    LEFT JOIN english_word_categories AS parent ON parent.code = category.parent_code
+    ORDER BY category.level, category.sort_order
+  `).all().map((row) => ({
+    code: row.code,
+    name: row.name,
+    parentCode: row.parent_code,
+    parentName: row.parent_name ?? '',
+    level: row.level
+  }));
+}
+
+function normalizeWordCategory(database, value) {
+  const category = typeof value === 'string' ? value.trim() : '';
+  if (!category) {
+    return null;
+  }
+  const found = database.prepare(`
+    SELECT code FROM english_word_categories
+    WHERE level = 2 AND (code = ? OR name = ?)
+  `).get(category, category);
+  if (!found) {
+    throw new AppError(400, '单词分类无效，请选择有效的二级分类', 'INVALID_WORD_CATEGORY');
+  }
+  return found.code;
 }
 
 /**
@@ -289,7 +322,12 @@ export function updateWeekTemplate(database, { childId, templateId, patch, userI
  * @returns {object[]} Words.
  */
 export function listWords(database, { childId, status, scope, query }) {
-  let sql = 'SELECT * FROM english_words WHERE child_id = ?';
+  let sql = `
+    SELECT english_words.*, english_word_categories.name AS category_name
+    FROM english_words
+    LEFT JOIN english_word_categories ON english_word_categories.code = english_words.category_code
+    WHERE english_words.child_id = ?
+  `;
   const params = [childId];
   if (status) {
     sql += ' AND status = ?';
@@ -317,6 +355,8 @@ export function createWord(database, {
   childId,
   word,
   pos,
+  categoryCode,
+  category,
   meaning,
   example,
   exampleTranslation,
@@ -328,6 +368,7 @@ export function createWord(database, {
 }) {
   const cleanWord = parseRequiredText(word, { field: '单词', maxLength: 60 });
   const cleanPos = normalizeWordPos(pos, cleanWord);
+  const cleanCategoryCode = normalizeWordCategory(database, categoryCode ?? category);
   const cleanMeaning = parseText(meaning, { field: '中文释义', maxLength: 200 });
   const cleanExample = parseText(example, { field: '例句', maxLength: 300 });
   const cleanTranslation = parseText(exampleTranslation, { field: '例句翻译', maxLength: 300 });
@@ -337,7 +378,10 @@ export function createWord(database, {
   const key = parseClientUuid(clientUuid);
 
   const duplicate = database.prepare(
-    'SELECT * FROM english_words WHERE child_id = ? AND client_uuid = ?'
+    `SELECT english_words.*, english_word_categories.name AS category_name
+     FROM english_words
+     LEFT JOIN english_word_categories ON english_word_categories.code = english_words.category_code
+     WHERE english_words.child_id = ? AND english_words.client_uuid = ?`
   ).get(childId, key);
   if (duplicate) {
     return { word: toWordJson(duplicate), duplicate: true };
@@ -346,13 +390,14 @@ export function createWord(database, {
   const now = new Date().toISOString();
   const result = database.prepare(`
     INSERT INTO english_words
-    (child_id, word, pos, meaning, example, example_translation, scope, status, learned_on,
+    (child_id, word, pos, category_code, meaning, example, example_translation, scope, status, learned_on,
        client_uuid, created_by, created_at, updated_at, version)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
   `).run(
     childId,
     cleanWord,
     cleanPos,
+    cleanCategoryCode,
     cleanMeaning,
     cleanExample,
     cleanTranslation,
@@ -375,10 +420,15 @@ export function createWord(database, {
   });
 
   const createdId = Number(result.lastInsertRowid);
-  syncWordQuizQuestion(database, { childId, wordId: createdId, userId });
+  syncWordQuizQuestions(database, { childId, userId });
 
   return {
-    word: toWordJson(database.prepare('SELECT * FROM english_words WHERE id = ?').get(createdId)),
+    word: toWordJson(database.prepare(`
+      SELECT english_words.*, english_word_categories.name AS category_name
+      FROM english_words
+      LEFT JOIN english_word_categories ON english_word_categories.code = english_words.category_code
+      WHERE english_words.id = ?
+    `).get(createdId)),
     duplicate: false
   };
 }
@@ -409,8 +459,21 @@ export function parseWordLine(line) {
   if (!WORD_PATTERN.test(word)) {
     return null;
   }
+  const posPattern = /^(词组|名词|动词|形容词|副词|介词|代词|连词|冠词|数词|感叹词|noun|verb|adjective|adverb|preposition|pronoun|conjunction|determiner|interjection|num|phrase)$/i;
+  const categoryCodeAtFour = parts[3] ?? '';
+  if (/^C\d{2}-\d{2}$/i.test(categoryCodeAtFour)) {
+    const exampleStart = posPattern.test(parts[2] ?? '') || !parts[2] ? 4 : 3;
+    const hasTranslation = parts.length > exampleStart + 1;
+    return {
+      word,
+      pos: normalizeWordPos(parts[2] ?? '', word),
+      categoryCode: categoryCodeAtFour.toUpperCase(),
+      meaning: parts[1] ?? '',
+      example: parts.slice(exampleStart, hasTranslation ? -1 : undefined).join(','),
+      translation: hasTranslation ? parts.at(-1) ?? '' : ''
+    };
+  }
   if (parts.length >= 5) {
-    const posPattern = /^(词组|名词|动词|形容词|副词|介词|代词|连词|冠词|数词|感叹词|noun|verb|adjective|adverb|preposition|pronoun|conjunction|determiner|interjection|num|phrase)$/i;
     const posCandidate = parts[2];
     if (posPattern.test(posCandidate)) {
       return {
@@ -476,6 +539,7 @@ export function parseWordLine(line) {
 const WORD_JSON_FIELDS = {
   word: ['word', '单词'],
   pos: ['pos', 'partOfSpeech', '词性', '词性/词组'],
+  categoryCode: ['categoryCode', 'category', '分类代码', '分类'],
   meaning: ['meaning', 'definition', '释义', '中文释义', '中文'],
   example: ['example', 'sentence', '例句'],
   exampleTranslation: ['exampleTranslation', 'example_translation', 'translation', '例句翻译', '翻译']
@@ -544,6 +608,7 @@ export function parseWordsJson(rawText) {
     rows.push({
       word,
       pos: normalizeWordPos(pickJsonField(item, WORD_JSON_FIELDS.pos), word),
+      categoryCode: pickJsonField(item, WORD_JSON_FIELDS.categoryCode),
       meaning: pickJsonField(item, WORD_JSON_FIELDS.meaning).slice(0, 200),
       example: pickJsonField(item, WORD_JSON_FIELDS.example).slice(0, 300),
       translation: pickJsonField(item, WORD_JSON_FIELDS.exampleTranslation).slice(0, 300),
@@ -603,13 +668,17 @@ export function importWords(database, { childId, text, format, scope, status, us
   const parsed = resolvedFormat === 'json' ? parseWordsJson(trimmed) : parseWordsLines(lines);
   const rows = parsed.rows;
   const invalidLines = parsed.invalid;
+  const preparedRows = rows.map((row) => ({
+    ...row,
+    categoryCode: normalizeWordCategory(database, row.categoryCode)
+  }));
 
   const now = new Date().toISOString();
   const insert = database.prepare(`
     INSERT INTO english_words
-      (child_id, word, pos, meaning, example, example_translation, scope, status,
+      (child_id, word, pos, category_code, meaning, example, example_translation, scope, status,
        client_uuid, created_by, created_at, updated_at, version)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
   `);
   const existing = new Set(
     database.prepare('SELECT word FROM english_words WHERE child_id = ?').all(childId)
@@ -619,8 +688,8 @@ export function importWords(database, { childId, text, format, scope, status, us
   const created = [];
   let skipped = 0;
   const run = database.transaction(() => {
-    rows.forEach((row, index) => {
-      const { word, meaning, example, translation } = row;
+    preparedRows.forEach((row, index) => {
+      const { word, meaning, example, translation, categoryCode } = row;
       if (existing.has(word.toLowerCase())) {
         skipped += 1;
         return;
@@ -634,6 +703,7 @@ export function importWords(database, { childId, text, format, scope, status, us
         childId,
         word,
         normalizeWordPos(row.pos, word),
+        categoryCode,
         meaning,
         example,
         translation,
@@ -691,6 +761,9 @@ export function updateWord(database, { childId, wordId, patch, userId = null }) 
   const pos = patch?.pos === undefined
     ? existing.pos ?? ''
     : normalizeWordPos(patch.pos, word);
+  const categoryCode = patch?.categoryCode === undefined && patch?.category === undefined
+    ? existing.category_code ?? null
+    : normalizeWordCategory(database, patch.categoryCode ?? patch.category);
   const meaning = patch?.meaning === undefined
     ? existing.meaning
     : parseText(patch.meaning, { field: '中文释义', maxLength: 200 });
@@ -716,12 +789,13 @@ export function updateWord(database, { childId, wordId, patch, userId = null }) 
   const now = new Date().toISOString();
   database.prepare(`
     UPDATE english_words
-    SET word = ?, pos = ?, meaning = ?, example = ?, example_translation = ?, scope = ?, status = ?,
+    SET word = ?, pos = ?, category_code = ?, meaning = ?, example = ?, example_translation = ?, scope = ?, status = ?,
         wrong_count = ?, learned_on = ?, updated_at = ?, version = version + 1
     WHERE id = ? AND child_id = ?
   `).run(
     word,
     pos,
+    categoryCode,
     meaning,
     example,
     translation,
@@ -743,9 +817,14 @@ export function updateWord(database, { childId, wordId, patch, userId = null }) 
     detail: { status, wrongCount }
   });
 
-  syncWordQuizQuestion(database, { childId, wordId, userId });
+  syncWordQuizQuestions(database, { childId, userId });
 
-  return toWordJson(database.prepare('SELECT * FROM english_words WHERE id = ?').get(wordId));
+  return toWordJson(database.prepare(`
+    SELECT english_words.*, english_word_categories.name AS category_name
+    FROM english_words
+    LEFT JOIN english_word_categories ON english_word_categories.code = english_words.category_code
+    WHERE english_words.id = ?
+  `).get(wordId));
 }
 
 /**
@@ -783,16 +862,20 @@ export function getDailyWords(database, { childId, date, userId = null }) {
   const targetDate = date ? parseDate(date, '日期') : localDateString();
 
   const newWords = database.prepare(`
-    SELECT * FROM english_words
-    WHERE child_id = ? AND status = 'new'
-    ORDER BY id
+    SELECT english_words.*, english_word_categories.name AS category_name
+    FROM english_words
+    LEFT JOIN english_word_categories ON english_word_categories.code = english_words.category_code
+    WHERE english_words.child_id = ? AND english_words.status = 'new'
+    ORDER BY english_words.id
     LIMIT ?
   `).all(childId, settings.englishNewPerDay).map(toWordJson);
 
   const reviewWords = database.prepare(`
-    SELECT * FROM english_words
-    WHERE child_id = ? AND status != 'new'
-    ORDER BY wrong_count DESC, learned_on, id
+    SELECT english_words.*, english_word_categories.name AS category_name
+    FROM english_words
+    LEFT JOIN english_word_categories ON english_word_categories.code = english_words.category_code
+    WHERE english_words.child_id = ? AND english_words.status != 'new'
+    ORDER BY english_words.wrong_count DESC, english_words.learned_on, english_words.id
     LIMIT ?
   `).all(childId, settings.englishReviewPerDay).map(toWordJson);
 

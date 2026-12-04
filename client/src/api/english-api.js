@@ -10,6 +10,10 @@ export function listWords(childId, query) {
   return request({ url: `/children/${childId}/english/words`, query });
 }
 
+export function listWordCategories(childId) {
+  return request({ url: `/children/${childId}/english/categories` });
+}
+
 /**
  * Create one word.
  * @param {number} childId Child scope.
@@ -23,7 +27,7 @@ export function createWord(childId, payload) {
 /**
  * Bulk import words from pasted text (line format or JSON array).
  * @param {number} childId Child scope.
- * @param {{text: string, format?: 'lines'|'json', scope?: string, status?: string}} payload Import payload; line/JSON entries support pos/词性.
+ * @param {{text: string, format?: 'lines'|'json', scope?: string, status?: string}} payload Import payload; line/JSON entries support pos/词性 and categoryCode/分类.
  * @returns {Promise<{created: number, skipped: number, invalid: number, format: string}>} Import summary.
  */
 export function importWords(childId, payload) {
