@@ -43,6 +43,15 @@
         完成 · {{ elapsedText }}
       </button>
       <text v-if="isDone" class="task-item__duration">{{ durationText }}</text>
+      <button
+        v-if="canBackfillDuration"
+        class="task-item__button task-item__button--ghost"
+        size="mini"
+        :disabled="busy"
+        @tap="$emit('backfill-duration', task)"
+      >
+        补记用时
+      </button>
       <button class="task-item__button task-item__button--ghost" size="mini" @tap="$emit('open-attachments', task)">
         📎 附件{{ attachmentCount ? ` ${attachmentCount}` : '' }}
       </button>
@@ -89,9 +98,13 @@ export default {
     busy: {
       type: Boolean,
       default: false
+    },
+    isAdmin: {
+      type: Boolean,
+      default: false
     }
   },
-  emits: ['toggle', 'start', 'check', 'undo', 'remove', 'note-change', 'open-attachments'],
+  emits: ['toggle', 'start', 'check', 'undo', 'remove', 'note-change', 'open-attachments', 'backfill-duration'],
   data() {
     return {
       noteDraft: this.task.note,
@@ -104,6 +117,9 @@ export default {
     },
     isRunning() {
       return Boolean(this.task.startedAt) && !this.isDone;
+    },
+    canBackfillDuration() {
+      return this.isAdmin && this.isDone && ['school', 'family'].includes(this.task.category);
     },
     subjectMeta() {
       return SUBJECT_META[this.task.subject] ?? SUBJECT_META.custom;

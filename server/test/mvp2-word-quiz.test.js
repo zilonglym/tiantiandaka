@@ -44,6 +44,57 @@ function auth() {
   return { Authorization: `Bearer ${token}` };
 }
 
+test('word imports support pos in text and JSON formats and infer phrases', async () => {
+  await request(app)
+    .post(`/api/children/${childId}/english/words/import`)
+    .set(auth())
+    .send({
+      format: 'lines',
+      scope: 'extra',
+      text: 'apple,苹果,名词,I eat an apple,我吃苹果\ngood morning,早上好'
+    })
+    .expect(200);
+
+  await request(app)
+    .post(`/api/children/${childId}/english/words/import`)
+    .set(auth())
+    .send({
+      format: 'json',
+      scope: 'extra',
+      text: JSON.stringify([
+        { word: 'run', pos: '动词', meaning: '跑', example: 'I run.', exampleTranslation: '我跑。' },
+        { word: 'see you soon', meaning: '再见', pos: '词组' }
+      ])
+    })
+    .expect(200);
+
+  const words = await request(app)
+    .get(`/api/children/${childId}/english/words`)
+    .set(auth())
+    .expect(200);
+  const apple = words.body.data.find((word) => word.word === 'apple');
+  const morning = words.body.data.find((word) => word.word === 'good morning');
+  const run = words.body.data.find((word) => word.word === 'run');
+  const phrase = words.body.data.find((word) => word.word === 'see you soon');
+
+  assert.equal(apple.pos, '名词');
+  assert.equal(morning.pos, '词组');
+  assert.equal(run.pos, '动词');
+  assert.equal(phrase.pos, '词组');
+
+  await request(app)
+    .patch(`/api/children/${childId}/english/words/${apple.id}`)
+    .set(auth())
+    .send({ pos: 'noun', version: apple.version })
+    .expect(200);
+
+  const updated = await request(app)
+    .get(`/api/children/${childId}/english/words`)
+    .set(auth())
+    .expect(200);
+  assert.equal(updated.body.data.find((word) => word.id === apple.id).pos, 'noun');
+});
+
 async function importWords(text) {
   return request(app)
     .post(`/api/children/${childId}/english/words/import`)
@@ -61,8 +112,14 @@ test('imported words automatically become quiz questions with meaning options', 
     .expect(200);
   assert.equal(bank.body.data.length, 4);
   assert.ok(bank.body.data.every((question) => question.source === 'word'));
-  assert.ok(bank.body.data.every((question) => question.type === 'choice'));
-  assert.ok(bank.body.data.every((question) => question.options.length === 4));
+  assert.ok(bank.body.data.some((question) => question.type === 'choice'));
+  assert.ok(bank.body.data.some((question) => question.type === 'fill'));
+  assert.ok(bank.body.data
+    .filter((question) => question.type === 'choice')
+    .every((question) => question.options.length === 4));
+  assert.ok(bank.body.data
+    .filter((question) => question.type === 'fill')
+    .every((question) => question.stem.includes('首字母提示：')));
 
   const daily = await request(app)
     .get(`/api/children/${childId}/quiz`)
@@ -72,6 +129,124 @@ test('imported words automatically become quiz questions with meaning options', 
   assert.equal(daily.body.data.questions.length, 3, 'daily quiz size still wins');
   assert.ok(daily.body.data.questions.every((question) => question.source === 'word'));
   assert.ok(daily.body.data.questions.every((question) => question.answer === undefined));
+});
+
+test('word choices are shuffled, unique and only used with enough real distractors', async () => {
+  await importWords('apple,苹果\nbanana,香蕉\ncherry,樱桃\ndog,狗');
+
+  const bank = await request(app)
+    .get(`/api/children/${childId}/quiz/questions`)
+    .set(auth())
+    .expect(200);
+
+  for (const question of bank.body.data) {
+    if (question.type === 'choice') {
+      assert.equal(question.options.length, 4);
+      assert.equal(new Set(question.options).size, 4, 'all options must be unique');
+      assert.ok(question.options.includes(question.answer));
+    } else {
+      assert.equal(question.type, 'fill');
+      assert.match(question.stem, /首字母提示：\w(?: _)*$/);
+    }
+  }
+
+  const words = await request(app)
+    .get(`/api/children/${childId}/english/words`)
+    .set(auth())
+    .expect(200);
+  for (const word of words.body.data) {
+    await request(app)
+      .patch(`/api/children/${childId}/english/words/${word.id}`)
+      .set(auth())
+      .send({ meaning: '通用释义', version: word.version })
+      .expect(200);
+  }
+  await importWords('cat,通用释义\nduck,通用释义\nfox,通用释义\nhare,通用释义');
+
+  const fallbackBank = await request(app)
+    .get(`/api/children/${childId}/quiz/questions`)
+    .set(auth())
+    .expect(200);
+  const catWord = await request(app)
+    .get(`/api/children/${childId}/english/words`)
+    .set(auth())
+    .expect(200);
+  const cat = catWord.body.data.find((word) => word.word === 'cat');
+  assert.ok(cat);
+  const fallback = fallbackBank.body.data.find((question) => question.englishWordId === cat.id);
+  assert.equal(fallback.type, 'fill', 'duplicate meanings must fall back to fill');
+
+  await request(app)
+    .patch(`/api/children/${childId}/english/words/${cat.id}`)
+    .set(auth())
+    .send({ meaning: '', version: cat.version })
+    .expect(200);
+});
+
+test('a completed daily quiz can be repeated in a new round without erasing prior answers', async () => {
+  await importWords('apple,苹果\nbanana,香蕉\ncherry,樱桃\ndog,狗');
+
+  const firstRound = await request(app)
+    .get(`/api/children/${childId}/quiz`)
+    .query({ date: MONDAY })
+    .set(auth())
+    .expect(200);
+  assert.equal(firstRound.body.data.round.number, 1);
+  assert.equal(firstRound.body.data.questions.length, 3);
+
+  for (const question of firstRound.body.data.questions) {
+    await request(app)
+      .post(`/api/children/${childId}/quiz/attempts`)
+      .set(auth())
+      .send({
+        questionId: question.id,
+        roundId: firstRound.body.data.round.id,
+        date: MONDAY,
+        answer: question.options[0],
+        clientUuid: `quiz-round-one-${question.id}`
+      })
+      .expect(200);
+  }
+
+  const retake = await request(app)
+    .post(`/api/children/${childId}/quiz/rounds`)
+    .set(auth())
+    .send({ date: MONDAY })
+    .expect(201);
+  assert.equal(retake.body.data.number, 2);
+
+  const secondRound = await request(app)
+    .get(`/api/children/${childId}/quiz`)
+    .query({ date: MONDAY })
+    .set(auth())
+    .expect(200);
+  assert.equal(secondRound.body.data.round.id, retake.body.data.id);
+  assert.equal(secondRound.body.data.summary.answered, 0);
+  assert.equal(secondRound.body.data.answered.length, 3, 'prior attempts remain visible');
+  assert.equal(secondRound.body.data.questions.length, 3);
+  const repeatedQuestion = secondRound.body.data.questions.find((question) => (
+    firstRound.body.data.questions.some((previous) => previous.id === question.id)
+  ));
+  assert.ok(repeatedQuestion, 'a question from an earlier round can be asked again');
+
+  await request(app)
+    .post(`/api/children/${childId}/quiz/attempts`)
+    .set(auth())
+    .send({
+      questionId: repeatedQuestion.id,
+      roundId: secondRound.body.data.round.id,
+      date: MONDAY,
+      answer: repeatedQuestion.options[0],
+      clientUuid: 'quiz-round-two-0001'
+    })
+    .expect(200);
+
+  const incompleteRetake = await request(app)
+    .post(`/api/children/${childId}/quiz/rounds`)
+    .set(auth())
+    .send({ date: MONDAY })
+    .expect(400);
+  assert.equal(incompleteRetake.body.code, 'QUIZ_ROUND_INCOMPLETE');
 });
 
 test('a word question can be answered and a wrong answer flows into the wrong-question loop', async () => {
@@ -123,6 +298,7 @@ test('a single word falls back to a fill-in question instead of failing', async 
   assert.equal(bank.body.data.length, 1);
   assert.equal(bank.body.data[0].type, 'fill');
   assert.equal(bank.body.data[0].answer, 'apple');
+  assert.match(bank.body.data[0].stem, /首字母提示：a _ _ _ _$/);
 
   const daily = await request(app)
     .get(`/api/children/${childId}/quiz`)
@@ -141,6 +317,72 @@ test('a single word falls back to a fill-in question instead of failing', async 
     })
     .expect(200);
   assert.equal(attempt.body.data.isCorrect, true);
+});
+
+test('English fill questions reveal initials, accept remaining letters and schedule wrong answers', async () => {
+  await importWords('banana,香蕉\napple,苹果\ncherry,樱桃');
+
+  const daily = await request(app)
+    .get(`/api/children/${childId}/quiz`)
+    .query({ date: MONDAY })
+    .set(auth())
+    .expect(200);
+  const fillQuestion = daily.body.data.questions.find((question) => question.type === 'fill');
+  assert.ok(fillQuestion);
+  assert.equal(fillQuestion.source, 'word');
+  assert.equal(fillQuestion.answer, undefined, 'the answer must not be sent to the quiz client');
+  assert.match(fillQuestion.stem, /首字母提示：a _ _ _ _$/);
+
+  const wrongAttempt = await request(app)
+    .post(`/api/children/${childId}/quiz/attempts`)
+    .set(auth())
+    .send({
+      questionId: fillQuestion.id,
+      roundId: daily.body.data.round.id,
+      date: MONDAY,
+      answer: 'aple',
+      clientUuid: 'word-fill-wrong-0001'
+    })
+    .expect(200);
+  assert.equal(wrongAttempt.body.data.isCorrect, false);
+
+  const wrongQuestions = await request(app)
+    .get(`/api/children/${childId}/wrong-questions`)
+    .set(auth())
+    .expect(200);
+  const wrongQuestion = wrongQuestions.body.data.find((item) => item.question === fillQuestion.stem);
+  assert.ok(wrongQuestion);
+  assert.equal(wrongQuestion.subject, 'english');
+  assert.equal(wrongQuestion.nextReviewOn, '2026-12-01');
+
+  const dueReviews = await request(app)
+    .get(`/api/children/${childId}/reviews`)
+    .query({ date: '2026-12-01' })
+    .set(auth())
+    .expect(200);
+  assert.ok(dueReviews.body.data.items.some((item) => (
+    item.targetType === 'wrong_question' && item.targetId === wrongQuestion.id
+  )));
+
+  const nextDay = await request(app)
+    .get(`/api/children/${childId}/quiz`)
+    .query({ date: '2026-12-01' })
+    .set(auth())
+    .expect(200);
+  const nextDayFill = nextDay.body.data.questions.find((question) => question.id === fillQuestion.id);
+  assert.ok(nextDayFill);
+  const correctAttempt = await request(app)
+    .post(`/api/children/${childId}/quiz/attempts`)
+    .set(auth())
+    .send({
+      questionId: nextDayFill.id,
+      roundId: nextDay.body.data.round.id,
+      date: '2026-12-01',
+      answer: 'pple',
+      clientUuid: 'word-fill-right-0001'
+    })
+    .expect(200);
+  assert.equal(correctAttempt.body.data.isCorrect, true);
 });
 
 test('mastering a word switches its question off and editing the meaning refreshes it', async () => {

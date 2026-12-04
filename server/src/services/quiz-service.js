@@ -81,6 +81,15 @@ function normalizeAnswer(value) {
   return String(value ?? '').trim().toLowerCase().replace(/\s+/g, '');
 }
 
+function normalizeMissingLetters(value) {
+  return String(value ?? '')
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .map((part) => Array.from(part).slice(1).join(''))
+    .join('');
+}
+
 /**
  * List the question bank for a child.
  * @param {import('better-sqlite3').Database} database Open database connection.
@@ -267,19 +276,37 @@ function toPublicQuestionJson(row) {
 export function getDailyQuiz(database, { childId, date, userId = null }) {
   syncWordQuizQuestions(database, { childId, userId });
   const settings = getReviewSettings(database, { childId, userId });
+  let round = database.prepare(`
+    SELECT * FROM quiz_rounds
+    WHERE child_id = ? AND quiz_date = ?
+    ORDER BY round_number DESC
+    LIMIT 1
+  `).get(childId, date);
+  if (!round) {
+    const now = new Date().toISOString();
+    const result = database.prepare(`
+      INSERT INTO quiz_rounds (child_id, quiz_date, round_number, created_at)
+      VALUES (?, ?, 1, ?)
+    `).run(childId, date, now);
+    round = database.prepare('SELECT * FROM quiz_rounds WHERE id = ?')
+      .get(Number(result.lastInsertRowid));
+  }
+
   // `a.answer` 是孩子写的答案，`q.answer` 是标准答案：必须分别起别名，否则同名列会被覆盖。
   const attempts = database.prepare(`
-    SELECT a.id, a.question_id, a.quiz_date, a.answer AS given_answer, a.is_correct, a.created_at,
+    SELECT a.id, a.question_id, a.quiz_date, a.round_id, a.answer AS given_answer, a.is_correct, a.created_at,
            q.subject, q.type, q.stem, q.options_json, q.answer AS correct_answer, q.explanation
     FROM quiz_attempts a
     JOIN quiz_questions q ON q.id = a.question_id AND q.child_id = a.child_id
     WHERE a.child_id = ? AND a.quiz_date = ?
     ORDER BY a.id
   `).all(childId, date);
+  const roundAttempts = attempts.filter((attempt) => attempt.round_id === round.id);
 
   const answered = attempts.map((row) => ({
     attemptId: row.id,
     questionId: row.question_id,
+    roundId: row.round_id,
     subject: row.subject,
     type: row.type,
     stem: row.stem,
@@ -291,8 +318,8 @@ export function getDailyQuiz(database, { childId, date, userId = null }) {
     createdAt: row.created_at
   }));
 
-  const answeredIds = new Set(attempts.map((row) => row.question_id));
-  const remaining = Math.max(0, settings.dailyQuizSize - attempts.length);
+  const answeredIds = new Set(roundAttempts.map((row) => row.question_id));
+  const remaining = Math.max(0, settings.dailyQuizSize - roundAttempts.length);
   const candidates = database.prepare(`
     SELECT q.*, kp.mastery AS kp_mastery,
            (SELECT COUNT(*) FROM review_plans rp
@@ -312,26 +339,63 @@ export function getDailyQuiz(database, { childId, date, userId = null }) {
 
   return {
     date,
+    round: { id: round.id, number: round.round_number },
     questions,
     answered,
     summary: {
       target: settings.dailyQuizSize,
-      answered: attempts.length,
-      correct: attempts.filter((row) => row.is_correct === 1).length,
-      remaining: Math.max(0, settings.dailyQuizSize - attempts.length)
+      answered: roundAttempts.length,
+      correct: roundAttempts.filter((row) => row.is_correct === 1).length,
+      remaining: Math.max(0, settings.dailyQuizSize - roundAttempts.length)
     }
   };
 }
 
 /**
+ * Start another quiz round after the current round has no unanswered questions.
+ * @param {import('better-sqlite3').Database} database Open database connection.
+ * @param {{childId: number, date: string, userId?: number|null}} options Round scope.
+ * @returns {{id: number, number: number}} New round.
+ */
+export function startDailyQuizRound(database, { childId, date, userId = null }) {
+  const current = getDailyQuiz(database, { childId, date, userId });
+  if (current.questions.length > 0) {
+    throw new AppError(400, '请先完成本轮抽检', 'QUIZ_ROUND_INCOMPLETE');
+  }
+  if (current.answered.length === 0) {
+    throw new AppError(400, '题库没有可用题目，暂时无法重新抽检', 'QUIZ_EMPTY');
+  }
+
+  const now = new Date().toISOString();
+  return database.transaction(() => {
+    const latest = database.prepare(`
+      SELECT * FROM quiz_rounds
+      WHERE child_id = ? AND quiz_date = ?
+      ORDER BY round_number DESC
+      LIMIT 1
+    `).get(childId, date);
+    if (latest.id !== current.round.id) {
+      throw new AppError(409, '新一轮抽检已开始，请刷新页面', 'QUIZ_ROUND_CHANGED');
+    }
+    const number = latest.round_number + 1;
+    const result = database.prepare(`
+      INSERT INTO quiz_rounds (child_id, quiz_date, round_number, created_at)
+      VALUES (?, ?, ?, ?)
+    `).run(childId, date, number, now);
+    return { id: Number(result.lastInsertRowid), number };
+  })();
+}
+
+/**
  * Grade one answer, record it and push wrong answers back into the wrong-question loop.
  * @param {import('better-sqlite3').Database} database Open database connection.
- * @param {{childId: number, questionId: number, date: string, answer: string, clientUuid: string, userId?: number|null}} options Attempt payload.
+ * @param {{childId: number, questionId: number, roundId?: number, date: string, answer: string, clientUuid: string, userId?: number|null}} options Attempt payload.
  * @returns {object} Grading result.
  */
 export function submitQuizAnswer(database, {
   childId,
   questionId,
+  roundId,
   date,
   answer,
   clientUuid,
@@ -340,12 +404,43 @@ export function submitQuizAnswer(database, {
   const cleanDate = parseDate(date, '抽检日期');
   const key = parseClientUuid(clientUuid);
   const cleanAnswer = parseText(answer, { field: '作答内容', maxLength: 500 });
+  let round = roundId
+    ? database.prepare('SELECT * FROM quiz_rounds WHERE id = ? AND child_id = ? AND quiz_date = ?')
+      .get(roundId, childId, cleanDate)
+    : database.prepare(`
+      SELECT * FROM quiz_rounds
+      WHERE child_id = ? AND quiz_date = ?
+      ORDER BY round_number DESC
+      LIMIT 1
+    `).get(childId, cleanDate);
+  if (!round) {
+    getDailyQuiz(database, { childId, date: cleanDate, userId });
+    round = database.prepare(`
+      SELECT * FROM quiz_rounds
+      WHERE child_id = ? AND quiz_date = ?
+      ORDER BY round_number DESC
+      LIMIT 1
+    `).get(childId, cleanDate);
+  }
+  if (!round) {
+    throw new AppError(400, '抽检轮次不存在，请刷新后重试', 'QUIZ_ROUND_NOT_FOUND');
+  }
 
   const existingAttempt = database.prepare(
     'SELECT * FROM quiz_attempts WHERE child_id = ? AND client_uuid = ?'
   ).get(childId, key);
   if (existingAttempt) {
     return buildAttemptResult(database, { childId, attempt: existingAttempt, duplicate: true });
+  }
+
+  const latestRound = database.prepare(`
+    SELECT id FROM quiz_rounds
+    WHERE child_id = ? AND quiz_date = ?
+    ORDER BY round_number DESC
+    LIMIT 1
+  `).get(childId, cleanDate);
+  if (latestRound?.id !== round.id) {
+    throw new AppError(409, '抽检轮次已结束，请刷新页面', 'QUIZ_ROUND_CHANGED');
   }
 
   const question = database.prepare(
@@ -356,20 +451,26 @@ export function submitQuizAnswer(database, {
   }
 
   const alreadyAnswered = database.prepare(
-    'SELECT 1 AS found FROM quiz_attempts WHERE child_id = ? AND question_id = ? AND quiz_date = ?'
-  ).get(childId, questionId, cleanDate);
+    'SELECT 1 AS found FROM quiz_attempts WHERE child_id = ? AND question_id = ? AND quiz_date = ? AND round_id = ?'
+  ).get(childId, questionId, cleanDate, round.id);
   if (alreadyAnswered) {
-    throw new AppError(400, '这道题今天已经作答过了', 'QUIZ_ALREADY_ANSWERED');
+    throw new AppError(400, '这道题本轮已经作答过了', 'QUIZ_ALREADY_ANSWERED');
   }
 
-  const isCorrect = normalizeAnswer(cleanAnswer) === normalizeAnswer(question.answer) ? 1 : 0;
+  const normalizedAnswer = normalizeAnswer(cleanAnswer);
+  const normalizedCorrectAnswer = normalizeAnswer(question.answer);
+  const isWordFill = question.source === WORD_QUESTION_SOURCE && question.type === 'fill';
+  const isCorrect = normalizedAnswer === normalizedCorrectAnswer
+    || (isWordFill && normalizedAnswer === normalizeMissingLetters(question.answer))
+    ? 1
+    : 0;
   const now = new Date().toISOString();
 
   const attemptId = database.transaction(() => {
     const inserted = database.prepare(`
-      INSERT INTO quiz_attempts (child_id, question_id, quiz_date, answer, is_correct, client_uuid, created_by, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(childId, questionId, cleanDate, cleanAnswer, isCorrect, key, userId, now);
+      INSERT INTO quiz_attempts (child_id, question_id, quiz_date, round_id, answer, is_correct, client_uuid, created_by, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(childId, questionId, cleanDate, round.id, cleanAnswer, isCorrect, key, userId, now);
 
     database.prepare(`
       UPDATE quiz_questions
@@ -460,33 +561,110 @@ function pushWrongQuestion(database, { childId, question, cleanDate, userId, key
 const WORD_QUESTION_SOURCE = 'word';
 const MAX_OPTIONS_PER_WORD_QUESTION = 4;
 
+function hashSeed(text) {
+  let hash = 2166136261;
+  for (let index = 0; index < text.length; index += 1) {
+    hash ^= text.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
+function shuffledOptions(options, seedText) {
+  const result = [...options];
+  let seed = hashSeed(seedText);
+  for (let index = result.length - 1; index > 0; index -= 1) {
+    seed ^= seed << 13;
+    seed ^= seed >>> 17;
+    seed ^= seed << 5;
+    const randomIndex = (seed >>> 0) % (index + 1);
+    [result[index], result[randomIndex]] = [result[randomIndex], result[index]];
+  }
+  return result;
+}
+
+function firstLetterHint(word) {
+  return word
+    .trim()
+    .split(/\s+/)
+    .map((part) => {
+      let revealed = false;
+      return Array.from(part).map((character) => {
+        if (!/[a-z]/i.test(character)) {
+          return character;
+        }
+        if (!revealed) {
+          revealed = true;
+          return character;
+        }
+        return '_';
+      }).join(' ');
+    })
+    .join(' / ');
+}
+
 /**
  * Build the question content for one English word.
  *
- * 优先出「英译中」选择题：正确释义 + 3 个其他单词的释义；
- * 其他词不足 2 个时退化为「中译英」填空题，保证词库再小也能抽检。
+ * 选择题和填空题稳定交替；填空仅显示各词首字母，答案允许填写剩余字母；
+ * 没有可用干扰项时仍退化为填空题，保证词库再小也能抽检。
  * @param {{word: object, siblings: object[]}} options Word and its sibling words.
  * @returns {{type: 'choice'|'fill', stem: string, options: string[], answer: string}} Question draft.
  */
 function buildWordQuestion({ word, siblings }) {
   const meaning = (word.meaning || '').trim();
-  const distractors = siblings
-    .filter((row) => row.id !== word.id && (row.meaning || '').trim())
-    .map((row) => row.meaning.trim())
-    .filter((text, index, list) => list.indexOf(text) === index)
-    .slice(0, MAX_OPTIONS_PER_WORD_QUESTION - 1);
+  if (!meaning) {
+    return {
+      type: 'fill',
+      stem: `请写出下面单词的中文意思：${word.word}`,
+      options: [],
+      answer: ''
+    };
+  }
 
-  if (meaning && distractors.length >= 1) {
+  const distractors = [];
+  for (const row of siblings) {
+    if (row.id === word.id) {
+      continue;
+    }
+    const candidate = (row.meaning || '').trim();
+    if (!candidate || candidate === meaning) {
+      continue;
+    }
+    if (!distractors.includes(candidate)) {
+      distractors.push(candidate);
+    }
+    if (distractors.length >= MAX_OPTIONS_PER_WORD_QUESTION - 1) {
+      break;
+    }
+  }
+
+  if (distractors.length >= 1 && word.id % 2 === 0) {
+    return {
+      type: 'fill',
+      stem: `“${meaning}” 用英语怎么说？首字母提示：${firstLetterHint(word.word)}`,
+      options: [],
+      answer: word.word
+    };
+  }
+
+  if (distractors.length >= 1) {
+    const options = shuffledOptions(
+      [meaning, ...distractors],
+      `word:${word.id}:${word.word}:${word.meaning}`
+    );
     return {
       type: 'choice',
       stem: `${word.word} 的中文意思是？`,
-      options: [meaning, ...distractors],
+      options,
       answer: meaning
     };
   }
   return {
     type: 'fill',
-    stem: meaning ? `“${meaning}” 用英语怎么说？` : `请写出下面单词的中文意思：${word.word}`,
+    stem: meaning
+      ? `“${meaning}” 用英语怎么说？首字母提示：${firstLetterHint(word.word)}`
+      : `请写出下面单词的中文意思：${word.word}`,
     options: [],
     answer: meaning ? word.word : word.meaning
   };

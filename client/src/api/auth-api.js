@@ -10,6 +10,15 @@ export function login(credentials) {
 }
 
 /**
+ * Register a family account with an administrator-issued invitation.
+ * @param {{username: string, password: string, inviteCode: string}} registration Details.
+ * @returns {Promise<{token: string, user: object, children: object[]}>} New session.
+ */
+export function register(registration) {
+  return request({ url: '/auth/register', method: 'POST', data: registration });
+}
+
+/**
  * Fetch the current user and only their authorized children.
  * @returns {Promise<{user: object, children: object[]}>} Current account scope.
  */

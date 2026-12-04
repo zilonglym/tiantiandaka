@@ -182,19 +182,29 @@ export function updateQuizQuestion(childId, questionId, patch) {
 }
 
 /**
- * Today's three-question quiz.
+ * Today's quiz round.
  * @param {number} childId Child scope.
  * @param {{date: string}} query Date filter.
- * @returns {Promise<{questions: object[], answered: object[], summary: object}>} Quiz payload.
+ * @returns {Promise<{round: object, questions: object[], answered: object[], summary: object}>} Quiz payload.
  */
 export function getDailyQuiz(childId, query) {
   return request({ url: `/children/${childId}/quiz`, query });
 }
 
 /**
+ * Start another quiz round after the current round is complete.
+ * @param {number} childId Child scope.
+ * @param {{date: string}} payload Quiz date.
+ * @returns {Promise<{id: number, number: number}>} New quiz round.
+ */
+export function startDailyQuizRound(childId, payload) {
+  return request({ url: `/children/${childId}/quiz/rounds`, method: 'POST', data: payload });
+}
+
+/**
  * Submit one quiz answer.
  * @param {number} childId Child scope.
- * @param {{questionId: number, date: string, answer: string, clientUuid: string}} payload Answer payload.
+ * @param {{questionId: number, roundId?: number, date: string, answer: string, clientUuid: string}} payload Answer payload.
  * @returns {Promise<object>} Grading result.
  */
 export function submitQuizAnswer(childId, payload) {

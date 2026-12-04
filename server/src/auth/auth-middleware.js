@@ -8,7 +8,7 @@ import { AppError } from '../errors.js';
  */
 export function requireAuth(database) {
   const selectSession = database.prepare(`
-    SELECT users.id, users.username
+    SELECT users.id, users.username, users.is_admin
     FROM sessions
     INNER JOIN users ON users.id = sessions.user_id
     WHERE sessions.token_hash = ? AND sessions.expires_at > ?
@@ -26,7 +26,20 @@ export function requireAuth(database) {
       return next(new AppError(401, '登录已过期，请重新登录', 'SESSION_EXPIRED'));
     }
 
-    request.user = { id: user.id, username: user.username };
+    request.user = { id: user.id, username: user.username, isAdmin: Boolean(user.is_admin) };
+    return next();
+  };
+}
+
+/**
+ * Restrict a route to accounts explicitly designated as administrators.
+ * @returns {import('express').RequestHandler} Administrator middleware.
+ */
+export function requireAdmin() {
+  return (request, _response, next) => {
+    if (!request.user?.isAdmin) {
+      return next(new AppError(403, '仅管理员可以执行此操作', 'ADMIN_REQUIRED'));
+    }
     return next();
   };
 }

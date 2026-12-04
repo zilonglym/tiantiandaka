@@ -32,6 +32,21 @@ export function updateTask(childId, taskId, patch) {
 }
 
 /**
+ * Backfill duration for a completed school or family task (administrator only).
+ * @param {number} childId Child scope.
+ * @param {number} taskId Task id.
+ * @param {number} durationSeconds Actual elapsed time.
+ * @returns {Promise<object>} Updated task.
+ */
+export function backfillTaskDuration(childId, taskId, durationSeconds) {
+  return request({
+    url: `/children/${childId}/tasks/${taskId}/duration`,
+    method: 'PATCH',
+    data: { durationSeconds }
+  });
+}
+
+/**
  * Mark a task as done.
  * @param {number} childId Child scope.
  * @param {number} taskId Task id.

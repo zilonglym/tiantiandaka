@@ -25,6 +25,7 @@ import {
   getDailyQuiz,
   listQuizQuestions,
   submitQuizAnswer,
+  startDailyQuizRound,
   updateQuizQuestion
 } from '../services/quiz-service.js';
 
@@ -236,11 +237,24 @@ export function createReviewRouter(database, { uploadsPath }) {
     });
   });
 
+  router.post('/quiz/rounds', (request, response) => {
+    const date = parseDate(request.body?.date ?? localDateString(), '日期');
+    const round = startDailyQuizRound(database, {
+      childId: request.childId,
+      date,
+      userId: request.user.id
+    });
+    response.status(201).json({ code: 200, message: '新一轮抽检已开始', data: round });
+  });
+
   router.post('/quiz/attempts', (request, response) => {
     const body = request.body ?? {};
     const result = submitQuizAnswer(database, {
       childId: request.childId,
       questionId: parseInteger(body.questionId, { field: '题目 ID', min: 1 }),
+      roundId: body.roundId === undefined
+        ? undefined
+        : parseInteger(body.roundId, { field: '抽检轮次 ID', min: 1 }),
       date: body.date ?? localDateString(),
       answer: body.answer,
       clientUuid: body.clientUuid,

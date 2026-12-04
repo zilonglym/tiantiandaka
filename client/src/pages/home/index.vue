@@ -60,6 +60,7 @@
           :attachment-count="attachmentCounts[task.id] || 0"
           :now="now"
           :busy="busyTaskId === task.id"
+          :is-admin="isAdmin"
           @toggle="onToggleTask"
           @start="onStartTask"
           @check="onCheckTask"
@@ -67,6 +68,7 @@
           @remove="onRemoveTask"
           @note-change="onNoteChange"
           @open-attachments="onOpenAttachments"
+          @backfill-duration="onBackfillDuration"
         />
         <text v-if="!group.tasks.length" class="home-page__group-empty">{{ group.emptyText }}</text>
 
@@ -165,6 +167,7 @@ import {
   uploadAttachment
 } from '../../api/attachment-api.js';
 import {
+  backfillTaskDuration,
   checkTask,
   createExtraTask,
   deleteTask,
@@ -194,6 +197,7 @@ export default {
   data() {
     return {
       children: [],
+      isAdmin: false,
       activeChildId: 0,
       childName: '',
       date: todayString(),
@@ -311,6 +315,7 @@ export default {
       try {
         const session = await getCurrentUser();
         this.children = session.children;
+        this.isAdmin = Boolean(session.user.isAdmin);
         if (!this.children.length) {
           this.loading = false;
           this.errorMessage = '账号还没有关联孩子，请联系管理员初始化';
@@ -464,6 +469,40 @@ export default {
           uni.showToast({ title: `获得 ${updated.starsAwarded} 颗星`, icon: 'none' });
         }
         this.loadWorkspace({ silent: true });
+      });
+    },
+    onBackfillDuration(task) {
+      if (!this.isAdmin || !['school', 'family'].includes(task.category)) {
+        return;
+      }
+      const currentMinutes = task.durationSeconds === null || task.durationSeconds === undefined
+        ? ''
+        : String(Number((task.durationSeconds / 60).toFixed(2)));
+      uni.showModal({
+        title: '补记实际用时',
+        content: currentMinutes,
+        editable: true,
+        placeholderText: '输入分钟数，例如 25 或 12.5',
+        confirmText: '保存',
+        success: (result) => {
+          if (!result.confirm) {
+            return;
+          }
+          const minutes = Number(result.content);
+          if (!result.content?.trim() || !Number.isFinite(minutes) || minutes < 0 || minutes > 1440) {
+            uni.showToast({ title: '请输入 0 到 1440 之间的分钟数', icon: 'none' });
+            return;
+          }
+          this.runTaskMutation(task, async () => {
+            const updated = await backfillTaskDuration(
+              this.activeChildId,
+              task.id,
+              Math.round(minutes * 60)
+            );
+            this.applyTask(updated);
+            uni.showToast({ title: '实际用时已保存', icon: 'none' });
+          });
+        }
       });
     },
     onUndoTask(task) {

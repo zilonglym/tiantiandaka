@@ -10,6 +10,7 @@
     "start": "node src/index.js",
     "dev": "node --watch --inspect src/index.js",
     "bootstrap": "node scripts/bootstrap-account.js",
+    "admin:grant": "node scripts/grant-admin.js",
     "test": "node --test",
     "reset-password": "node scripts/reset-password.js",
     "words:check": "node scripts/fix-invalid-words.js",

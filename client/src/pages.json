@@ -8,6 +8,13 @@
       }
     },
     {
+      "path": "pages/admin/index",
+      "style": {
+        "navigationStyle": "custom",
+        "navigationBarTitleText": "家庭管理"
+      }
+    },
+    {
       "path": "pages/home/index",
       "style": {
         "navigationStyle": "custom",
@@ -81,10 +88,10 @@
     }
   ],
   "tabBar": {
-    "color": "#718078",
-    "selectedColor": "#22624f",
-    "backgroundColor": "#ffffff",
-    "borderStyle": "white",
+    "color": "#52645a",
+    "selectedColor": "#194f3e",
+    "backgroundColor": "#e2eae1",
+    "borderStyle": "black",
     "fontSize": "12px",
     "list": [
       {

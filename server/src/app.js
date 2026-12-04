@@ -2,7 +2,7 @@ import compression from 'compression';
 import express, { Router } from 'express';
 import helmet from 'helmet';
 import path from 'node:path';
-import { requireAuth } from './auth/auth-middleware.js';
+import { requireAdmin, requireAuth } from './auth/auth-middleware.js';
 import { createAuthRouter } from './auth/auth-routes.js';
 import { attachSessionTokenHash } from './database/request-session.js';
 import { AppError } from './errors.js';
@@ -14,6 +14,7 @@ import { createRecordRouter } from './routes/record-routes.js';
 import { createReviewRouter } from './routes/review-routes.js';
 import { createTrainingRouter } from './routes/training-routes.js';
 import { createWorkspaceRouter } from './routes/workspace-routes.js';
+import { createAdminRouter } from './routes/admin-routes.js';
 
 /**
  * Create the HTTP application with an injected database connection.
@@ -83,6 +84,7 @@ export function createApp(database, {
 
   app.use(attachSessionTokenHash());
   app.use('/api', createAuthRouter(database));
+  app.use('/api/admin', requireAuth(database), requireAdmin(), createAdminRouter(database));
 
   const childRouter = Router({ mergeParams: true });
   childRouter.use(requireChildAccess(database));

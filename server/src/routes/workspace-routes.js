@@ -8,6 +8,7 @@ import { getStarBalance, listLedger } from '../services/star-service.js';
 import { getStats } from '../services/stats-service.js';
 import {
   checkTask,
+  backfillTaskDuration,
   createManualTask,
   getTaskRow,
   getWorkspace,
@@ -71,6 +72,17 @@ export function createWorkspaceRouter(database, { uploadsPath }) {
       userId: request.user.id
     });
     response.json({ code: 200, message: '已保存', data: task });
+  });
+
+  router.patch('/tasks/:taskId/duration', (request, response) => {
+    const task = backfillTaskDuration(database, {
+      childId: request.childId,
+      taskId: parseInteger(request.params.taskId, { field: '任务 ID', min: 1 }),
+      durationSeconds: request.body?.durationSeconds,
+      userId: request.user.id,
+      isAdmin: request.user.isAdmin
+    });
+    response.json({ code: 200, message: '作业用时已补记', data: task });
   });
 
   router.post('/tasks/:taskId/check', (request, response) => {

@@ -23,7 +23,7 @@ export function createWord(childId, payload) {
 /**
  * Bulk import words from pasted text (line format or JSON array).
  * @param {number} childId Child scope.
- * @param {{text: string, format?: 'lines'|'json', scope?: string, status?: string}} payload Import payload.
+ * @param {{text: string, format?: 'lines'|'json', scope?: string, status?: string}} payload Import payload; line/JSON entries support pos/词性.
  * @returns {Promise<{created: number, skipped: number, invalid: number, format: string}>} Import summary.
  */
 export function importWords(childId, payload) {

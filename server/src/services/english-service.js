@@ -145,6 +145,7 @@ export function toWordJson(row) {
   return {
     id: row.id,
     word: row.word,
+    pos: row.pos ?? '',
     meaning: row.meaning,
     example: row.example,
     exampleTranslation: row.example_translation,
@@ -315,6 +316,7 @@ export function listWords(database, { childId, status, scope, query }) {
 export function createWord(database, {
   childId,
   word,
+  pos,
   meaning,
   example,
   exampleTranslation,
@@ -325,6 +327,7 @@ export function createWord(database, {
   userId = null
 }) {
   const cleanWord = parseRequiredText(word, { field: '单词', maxLength: 60 });
+  const cleanPos = normalizeWordPos(pos, cleanWord);
   const cleanMeaning = parseText(meaning, { field: '中文释义', maxLength: 200 });
   const cleanExample = parseText(example, { field: '例句', maxLength: 300 });
   const cleanTranslation = parseText(exampleTranslation, { field: '例句翻译', maxLength: 300 });
@@ -343,12 +346,13 @@ export function createWord(database, {
   const now = new Date().toISOString();
   const result = database.prepare(`
     INSERT INTO english_words
-      (child_id, word, meaning, example, example_translation, scope, status, learned_on,
+    (child_id, word, pos, meaning, example, example_translation, scope, status, learned_on,
        client_uuid, created_by, created_at, updated_at, version)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
   `).run(
     childId,
     cleanWord,
+    cleanPos,
     cleanMeaning,
     cleanExample,
     cleanTranslation,
@@ -383,8 +387,16 @@ const WORD_PATTERN = /^[A-Za-z][A-Za-z'’ .\-]{0,59}$/;
 const WORD_SEPARATOR = /[,，、;；\t]/;
 const CJK_PATTERN = /[\u4e00-\u9fa5]/;
 
+function normalizeWordPos(pos, word) {
+  const cleanPos = typeof pos === 'string' ? pos.trim().slice(0, 20) : '';
+  if (cleanPos) {
+    return cleanPos;
+  }
+  return /\s/.test(String(word).trim()) ? '词组' : '';
+}
+
 /**
- * Split one import line into word / meaning / example / translation.
+ * Split one import line into word / pos / meaning / example / translation.
  *
  * 兼容半角逗号、全角逗号、顿号、分号与制表符；例句里含半角逗号时，
  * 把结尾连续的中文段落当作翻译，其余部分拼回例句。
@@ -397,8 +409,47 @@ export function parseWordLine(line) {
   if (!WORD_PATTERN.test(word)) {
     return null;
   }
+  if (parts.length >= 5) {
+    const posPattern = /^(词组|名词|动词|形容词|副词|介词|代词|连词|冠词|数词|感叹词|noun|verb|adjective|adverb|preposition|pronoun|conjunction|determiner|interjection|num|phrase)$/i;
+    const posCandidate = parts[2];
+    if (posPattern.test(posCandidate)) {
+      return {
+        word,
+        pos: normalizeWordPos(posCandidate, word),
+        meaning: parts[1] ?? '',
+        example: parts.slice(3, -1).join(','),
+        translation: parts.at(-1) ?? ''
+      };
+    }
+    if (posPattern.test(parts.at(-1))) {
+      return {
+        word,
+        pos: normalizeWordPos(parts.at(-1), word),
+        meaning: parts[1] ?? '',
+        example: parts.slice(2, -2).join(','),
+        translation: parts.at(-2) ?? ''
+      };
+    }
+    const rest = parts.slice(2);
+    let translationParts = 0;
+    while (
+      translationParts < rest.length - 1
+      && CJK_PATTERN.test(rest[rest.length - 1 - translationParts])
+    ) {
+      translationParts += 1;
+    }
+    const exampleParts = translationParts === 0 ? rest : rest.slice(0, rest.length - translationParts);
+    const translation = translationParts === 0 ? '' : rest.slice(rest.length - translationParts).join('，');
+    return {
+      word,
+      pos: normalizeWordPos('', word),
+      meaning: parts[1] ?? '',
+      example: exampleParts.join(','),
+      translation
+    };
+  }
   if (parts.length <= 2) {
-    return { word, meaning: parts[1] ?? '', example: '', translation: '' };
+    return { word, pos: normalizeWordPos('', word), meaning: parts[1] ?? '', example: '', translation: '' };
   }
 
   const rest = parts.slice(2);
@@ -414,6 +465,7 @@ export function parseWordLine(line) {
 
   return {
     word,
+    pos: normalizeWordPos('', word),
     meaning: parts[1] ?? '',
     example: exampleParts.join(','),
     translation
@@ -423,6 +475,7 @@ export function parseWordLine(line) {
 /** Accepted JSON key aliases so both camelCase and Chinese keys work. */
 const WORD_JSON_FIELDS = {
   word: ['word', '单词'],
+  pos: ['pos', 'partOfSpeech', '词性', '词性/词组'],
   meaning: ['meaning', 'definition', '释义', '中文释义', '中文'],
   example: ['example', 'sentence', '例句'],
   exampleTranslation: ['exampleTranslation', 'example_translation', 'translation', '例句翻译', '翻译']
@@ -490,6 +543,7 @@ export function parseWordsJson(rawText) {
     }
     rows.push({
       word,
+      pos: normalizeWordPos(pickJsonField(item, WORD_JSON_FIELDS.pos), word),
       meaning: pickJsonField(item, WORD_JSON_FIELDS.meaning).slice(0, 200),
       example: pickJsonField(item, WORD_JSON_FIELDS.example).slice(0, 300),
       translation: pickJsonField(item, WORD_JSON_FIELDS.exampleTranslation).slice(0, 300),
@@ -553,9 +607,9 @@ export function importWords(database, { childId, text, format, scope, status, us
   const now = new Date().toISOString();
   const insert = database.prepare(`
     INSERT INTO english_words
-      (child_id, word, meaning, example, example_translation, scope, status,
+      (child_id, word, pos, meaning, example, example_translation, scope, status,
        client_uuid, created_by, created_at, updated_at, version)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
   `);
   const existing = new Set(
     database.prepare('SELECT word FROM english_words WHERE child_id = ?').all(childId)
@@ -579,6 +633,7 @@ export function importWords(database, { childId, text, format, scope, status, us
       insert.run(
         childId,
         word,
+        normalizeWordPos(row.pos, word),
         meaning,
         example,
         translation,
@@ -633,6 +688,9 @@ export function updateWord(database, { childId, wordId, patch, userId = null }) 
   const word = patch?.word === undefined
     ? existing.word
     : parseRequiredText(patch.word, { field: '单词', maxLength: 60 });
+  const pos = patch?.pos === undefined
+    ? existing.pos ?? ''
+    : normalizeWordPos(patch.pos, word);
   const meaning = patch?.meaning === undefined
     ? existing.meaning
     : parseText(patch.meaning, { field: '中文释义', maxLength: 200 });
@@ -658,11 +716,12 @@ export function updateWord(database, { childId, wordId, patch, userId = null }) 
   const now = new Date().toISOString();
   database.prepare(`
     UPDATE english_words
-    SET word = ?, meaning = ?, example = ?, example_translation = ?, scope = ?, status = ?,
+    SET word = ?, pos = ?, meaning = ?, example = ?, example_translation = ?, scope = ?, status = ?,
         wrong_count = ?, learned_on = ?, updated_at = ?, version = version + 1
     WHERE id = ? AND child_id = ?
   `).run(
     word,
+    pos,
     meaning,
     example,
     translation,

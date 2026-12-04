@@ -18,6 +18,7 @@
         <view v-for="word in todayWords" :key="word.id" class="word-row">
           <view class="word-row__main">
             <text class="word-row__text">{{ word.word }}</text>
+            <text v-if="word.pos" class="word-row__meaning">{{ word.pos }}</text>
             <text class="word-row__meaning">{{ word.meaning || '（未填释义）' }}</text>
             <text v-if="word.example" class="word-row__example">{{ word.example }}</text>
           </view>
@@ -134,6 +135,7 @@
         <view v-for="word in words" :key="word.id" class="word-row">
           <view class="word-row__main">
             <text class="word-row__text">{{ word.word }}</text>
+            <text v-if="word.pos" class="word-row__meaning">{{ word.pos }}</text>
             <text class="word-row__meaning">{{ word.meaning || '（未填释义）' }}</text>
           </view>
           <text class="word-row__tag">{{ statusLabel(word.status) }}</text>
@@ -199,13 +201,13 @@ export default {
   computed: {
     importFormatHint() {
       return this.importFormat === 'json'
-        ? 'JSON 数组，字段独立，例句里有逗号也不会拆错'
-        : '每行一个：单词,释义,例句,例句翻译';
+        ? 'JSON 数组，支持 word、pos/词性、meaning、example、exampleTranslation'
+        : '每行一个：单词,释义,词性,例句,例句翻译；词组可填词组';
     },
     importPlaceholder() {
       return this.importFormat === 'json'
-        ? '[{"word":"apple","meaning":"苹果","example":"I eat an apple, every day.","exampleTranslation":"我每天吃一个苹果。"}]'
-        : 'apple,苹果,I eat an apple every day,我每天吃一个苹果\nbanana,香蕉';
+        ? '[{"word":"apple","pos":"名词","meaning":"苹果","example":"I eat an apple, every day.","exampleTranslation":"我每天吃一个苹果。"},{"word":"good morning","pos":"词组","meaning":"早上好"}]'
+        : 'apple,苹果,名词,I eat an apple every day,我每天吃一个苹果\nbanana,香蕉,名词\ngood morning,早上好,词组';
     },
     todayWords() {
       return [...this.daily.newWords, ...this.daily.reviewWords];
@@ -284,13 +286,15 @@ export default {
         ? JSON.stringify([
           {
             word: 'apple',
+            pos: '名词',
             meaning: '苹果',
             example: 'I eat an apple, and it tastes sweet.',
             exampleTranslation: '我吃一个苹果，它很甜。'
           },
-          { word: 'banana', meaning: '香蕉', example: 'Monkeys like bananas.', exampleTranslation: '猴子喜欢香蕉。' }
+          { word: 'banana', pos: '名词', meaning: '香蕉', example: 'Monkeys like bananas.', exampleTranslation: '猴子喜欢香蕉。' },
+          { word: 'good morning', pos: '词组', meaning: '早上好' }
         ], null, 2)
-        : 'apple,苹果,I eat an apple every day,我每天吃一个苹果\nbanana,香蕉';
+        : 'apple,苹果,名词,I eat an apple every day,我每天吃一个苹果\nbanana,香蕉,名词\ngood morning,早上好,词组';
     },
     async submitImport() {
       if (!this.importText.trim()) {

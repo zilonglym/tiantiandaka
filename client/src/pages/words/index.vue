@@ -83,27 +83,42 @@
             @input="draft.word = $event.detail.value"
           />
           <text v-else class="word-card__word">{{ word.word }}</text>
+          <text v-if="word.pos" class="word-card__pos">{{ word.pos }}</text>
           <text class="word-card__status">{{ statusLabel(word.status) }}</text>
           <text v-if="isBroken(word)" class="word-card__flag">待修</text>
         </view>
 
         <template v-if="editingId === word.id">
-          <input
-            class="word-card__input"
+          <textarea
+            class="word-card__input word-card__input--pos"
+            :value="draft.pos"
+            placeholder="词性（可选，如名词、动词；词组填词组）"
+            :maxlength="20"
+            auto-height
+            @input="draft.pos = $event.detail.value"
+          />
+          <textarea
+            class="word-card__input word-card__input--meaning"
             :value="draft.meaning"
             placeholder="中文释义"
+            :maxlength="200"
+            auto-height
             @input="draft.meaning = $event.detail.value"
           />
-          <input
-            class="word-card__input"
+          <textarea
+            class="word-card__input word-card__input--example"
             :value="draft.example"
             placeholder="例句（可选）"
+            :maxlength="300"
+            auto-height
             @input="draft.example = $event.detail.value"
           />
-          <input
-            class="word-card__input"
+          <textarea
+            class="word-card__input word-card__input--translation"
             :value="draft.exampleTranslation"
             placeholder="例句翻译（可选）"
+            :maxlength="300"
+            auto-height
             @input="draft.exampleTranslation = $event.detail.value"
           />
           <view class="word-card__row">
@@ -190,7 +205,7 @@ export default {
       statusLabels: STATUS_OPTIONS.map((option) => option.label),
       scopeLabels: SCOPE_OPTIONS.map((option) => option.label),
       editingId: 0,
-      draft: { word: '', meaning: '', example: '', exampleTranslation: '', scopeIndex: 0, statusIndex: 0 },
+      draft: { word: '', pos: '', meaning: '', example: '', exampleTranslation: '', scopeIndex: 0, statusIndex: 0 },
       saving: false
     };
   },
@@ -289,6 +304,7 @@ export default {
       this.editingId = word.id;
       this.draft = {
         word: word.word,
+        pos: word.pos || '',
         meaning: word.meaning,
         example: word.example,
         exampleTranslation: word.exampleTranslation,
@@ -308,6 +324,7 @@ export default {
       try {
         await updateWord(this.activeChildId, word.id, {
           word: this.draft.word.trim(),
+          pos: this.draft.pos.trim(),
           meaning: this.draft.meaning,
           example: this.draft.example,
           exampleTranslation: this.draft.exampleTranslation,
@@ -503,6 +520,11 @@ export default {
     font-weight: 700;
   }
 
+  &__pos {
+    color: var(--color-primary);
+    font-size: 20rpx;
+  }
+
   &__status {
     padding: 2rpx 12rpx;
     border-radius: var(--radius-pill);
@@ -551,11 +573,29 @@ export default {
     border: 1rpx solid var(--color-border-input);
     border-radius: 12rpx;
     font-size: var(--font-hint);
+    line-height: 1.5;
     box-sizing: border-box;
 
     &--word {
       flex: 1;
       margin-top: 0;
+      min-height: 72rpx;
+    }
+
+    &--pos {
+      min-height: 72rpx;
+    }
+
+    &--meaning {
+      min-height: 112rpx;
+    }
+
+    &--example {
+      min-height: 144rpx;
+    }
+
+    &--translation {
+      min-height: 144rpx;
     }
   }
 

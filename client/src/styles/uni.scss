@@ -38,3 +38,9 @@
   --font-body: 26rpx;
   --font-hint: 22rpx;
 }
+
+button::after,
+uni-button::after {
+  border: 1px solid rgba(35, 51, 45, 0.28);
+  border-radius: inherit;
+}

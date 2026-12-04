@@ -1,0 +1,1 @@
+ALTER TABLE english_words ADD COLUMN pos TEXT NOT NULL DEFAULT '';

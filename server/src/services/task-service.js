@@ -307,6 +307,60 @@ export function updateTask(database, { childId, taskId, patch, userId = null }) 
 }
 
 /**
+ * Backfill the recorded duration of a completed school or family task.
+ * @param {import('better-sqlite3').Database} database Open database connection.
+ * @param {{childId: number, taskId: number, durationSeconds: number, userId: number, isAdmin: boolean}} options Update payload.
+ * @returns {object} Updated task.
+ */
+export function backfillTaskDuration(database, {
+  childId,
+  taskId,
+  durationSeconds,
+  userId,
+  isAdmin
+}) {
+  if (!isAdmin) {
+    throw new AppError(403, '仅管理员可以补记作业用时', 'ADMIN_REQUIRED');
+  }
+  const row = getTaskRow(database, { childId, taskId });
+  if (!row) {
+    throw new AppError(404, '任务不存在', 'TASK_NOT_FOUND');
+  }
+  if (!['school', 'family'].includes(row.category)) {
+    throw new AppError(400, '仅支持补记学校作业和家庭作业用时', 'TASK_DURATION_NOT_EDITABLE');
+  }
+  if (row.status !== 'done') {
+    throw new AppError(400, '请先完成任务，再补记实际用时', 'TASK_NOT_COMPLETED');
+  }
+  const duration = parseInteger(durationSeconds, {
+    field: '用时秒数',
+    min: 0,
+    max: 86_400
+  });
+  const now = new Date().toISOString();
+  database.prepare(`
+    UPDATE daily_tasks
+    SET duration_seconds = ?, updated_at = ?, version = version + 1
+    WHERE id = ? AND child_id = ?
+  `).run(duration, now, taskId, childId);
+
+  writeAudit(database, {
+    childId,
+    userId,
+    action: 'task.duration_backfilled',
+    entityType: 'daily_task',
+    entityId: taskId,
+    detail: {
+      previousDurationSeconds: row.duration_seconds,
+      durationSeconds: duration,
+      date: row.task_date,
+      category: row.category
+    }
+  });
+  return toTaskJson(getTaskRow(database, { childId, taskId }));
+}
+
+/**
  * Mark a task done and award its stars through the ledger.
  * Idempotent: repeating a check with the same clientUuid or on a done task is a no-op.
  * @param {import('better-sqlite3').Database} database Open database connection.

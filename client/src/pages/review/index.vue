@@ -80,9 +80,9 @@
 
       <template v-else-if="activeTab === 'quiz'">
         <section-card
-          title="每日 3 题抽检"
+          title="每日抽检"
           icon="🎲"
-          :hint="`已完成 ${quiz.summary.answered}/${quiz.summary.target}，答对 ${quiz.summary.correct} 题`"
+          :hint="`第 ${quiz.round?.number || 1} 轮 · 已完成 ${quiz.summary.answered}/${quiz.summary.target}，答对 ${quiz.summary.correct} 题`"
         >
           <view v-if="!quiz.questions.length && !quiz.answered.length" class="review-page__empty">
             题库还是空的：到「英语单词与周计划」导入单词会自动出题，或在「知识点与错题 → 题库」手动录题
@@ -109,7 +109,7 @@
               v-else
               class="quiz-item__input"
               :value="quizAnswers[question.id] || ''"
-              placeholder="写下你的答案"
+              :placeholder="question.source === 'word' ? '填写首字母之外的字母' : '写下你的答案'"
               @input="onQuizInput(question.id, $event)"
             />
             <button
@@ -121,6 +121,16 @@
               提交答案
             </button>
           </view>
+
+          <button
+            v-if="!quiz.questions.length && quiz.answered.length"
+            class="quiz-item__retake"
+            size="mini"
+            :disabled="startingQuizRound"
+            @tap="startAnotherQuizRound"
+          >
+            {{ startingQuizRound ? '准备中…' : '再抽检一次' }}
+          </button>
 
           <view v-if="quiz.answered.length" class="quiz-answered">
             <text class="quiz-answered__title">今天已作答</text>
@@ -240,6 +250,7 @@ import {
   getReviewSettings,
   skipReview,
   submitQuizAnswer,
+  startDailyQuizRound,
   updateReviewSettings
 } from '../../api/review-api.js';
 import { getMorningReading } from '../../api/english-api.js';
@@ -294,9 +305,10 @@ export default {
       dueItems: [],
       reviewSummary: { due: 0, overdue: 0, completedToday: 0, upcoming: 0 },
       busyPlanId: 0,
-      quiz: { questions: [], answered: [], summary: { target: 3, answered: 0, correct: 0, remaining: 0 } },
+      quiz: { round: { number: 1 }, questions: [], answered: [], summary: { target: 3, answered: 0, correct: 0, remaining: 0 } },
       quizAnswers: {},
       submittingQuestionId: 0,
+      startingQuizRound: false,
       reading: { items: [], totalMinutes: 0, weekdayLabel: '' },
       settingsText: {
         knowledgeIntervals: '1,2,4,7,15',
@@ -425,6 +437,7 @@ export default {
       try {
         const result = await submitQuizAnswer(this.activeChildId, {
           questionId: question.id,
+          roundId: this.quiz.round.id,
           date: this.date,
           answer,
           clientUuid: createClientUuid('qz')
@@ -438,6 +451,18 @@ export default {
         uni.showToast({ title: error.message || '提交失败', icon: 'none' });
       } finally {
         this.submittingQuestionId = 0;
+      }
+    },
+    async startAnotherQuizRound() {
+      this.startingQuizRound = true;
+      try {
+        await startDailyQuizRound(this.activeChildId, { date: this.date });
+        this.quizAnswers = {};
+        await this.loadQuiz();
+      } catch (error) {
+        uni.showToast({ title: error.message || '重新抽检失败', icon: 'none' });
+      } finally {
+        this.startingQuizRound = false;
       }
     },
     async saveSettings() {
@@ -719,6 +744,16 @@ export default {
     color: var(--color-primary-dark);
     font-size: var(--font-hint);
     line-height: 60rpx;
+  }
+
+  &__retake {
+    height: 68rpx;
+    margin-top: 18rpx;
+    border-radius: 14rpx;
+    background: var(--color-primary);
+    color: #ffffff;
+    font-size: var(--font-hint);
+    line-height: 68rpx;
   }
 }
 

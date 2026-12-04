@@ -211,7 +211,11 @@ export async function buildExportArchive(database, {
   const quizUuidById = new Map(quizQuestions.map((row) => [row.id, row.client_uuid]));
 
   const quizAttempts = database.prepare(
-    'SELECT * FROM quiz_attempts WHERE child_id = ? ORDER BY id'
+    `SELECT quiz_attempts.*, quiz_rounds.round_number
+     FROM quiz_attempts
+     LEFT JOIN quiz_rounds ON quiz_rounds.id = quiz_attempts.round_id
+     WHERE quiz_attempts.child_id = ?
+     ORDER BY quiz_attempts.id`
   ).all(childId);
 
   const englishWords = database.prepare(
@@ -324,6 +328,7 @@ export async function buildExportArchive(database, {
     clientUuid: row.client_uuid,
     questionClientUuid: quizUuidById.get(row.question_id) ?? null,
     quizDate: row.quiz_date,
+    roundNumber: row.round_number ?? 1,
     answer: row.answer,
     isCorrect: Boolean(row.is_correct),
     createdAt: row.created_at
@@ -332,6 +337,7 @@ export async function buildExportArchive(database, {
   zip.file('english_words.json', JSON.stringify(englishWords.map((row) => ({
     clientUuid: row.client_uuid,
     word: row.word,
+    pos: row.pos ?? '',
     meaning: row.meaning,
     example: row.example,
     exampleTranslation: row.example_translation,

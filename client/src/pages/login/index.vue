@@ -7,6 +7,18 @@
       <text class="login-card__subtitle">每天一点点，积累大大的成长</text>
 
       <view class="login-form">
+        <text class="login-form__mode">{{ mode === 'login' ? '登录' : '家庭成员注册' }}</text>
+        <template v-if="mode === 'register'">
+          <label class="login-form__label" for="invite-code">管理员邀请码</label>
+          <input
+            id="invite-code"
+            v-model.trim="inviteCode"
+            class="login-form__input"
+            placeholder="请输入家庭管理员提供的邀请码"
+            autocomplete="off"
+            maxlength="128"
+          />
+        </template>
         <label class="login-form__label" for="username">账号</label>
         <input
           id="username"
@@ -23,24 +35,27 @@
           v-model="password"
           class="login-form__input"
           name="password"
-          placeholder="请输入密码"
+          :placeholder="mode === 'register' ? '至少 12 位' : '请输入密码'"
           password
-          autocomplete="current-password"
+          :autocomplete="mode === 'register' ? 'new-password' : 'current-password'"
           maxlength="128"
         />
         <text v-if="errorMessage" class="login-form__error" role="alert">{{ errorMessage }}</text>
-        <button class="login-form__submit" :disabled="loading" @tap="submitLogin">
-          {{ loading ? '正在登录…' : '进入工作台' }}
+        <button class="login-form__submit" :disabled="loading" @tap="submit">
+          {{ loading ? '请稍候…' : mode === 'register' ? '注册并进入工作台' : '进入工作台' }}
         </button>
+        <text class="login-form__switch" @tap="toggleMode">
+          {{ mode === 'login' ? '有邀请码？注册家庭成员账号' : '已有账号？返回登录' }}
+        </text>
       </view>
 
-      <text class="login-card__footnote">仅限家庭局域网使用 · 数据保存在家庭服务器</text>
+      <text class="login-card__footnote">仅限家庭局域网使用 · 注册需管理员邀请码</text>
     </view>
   </view>
 </template>
 
 <script>
-import { login } from '../../api/auth-api.js';
+import { login, register } from '../../api/auth-api.js';
 import { getToken, setToken } from '../../utils/request.js';
 
 export default {
@@ -48,6 +63,8 @@ export default {
     return {
       username: '',
       password: '',
+      inviteCode: '',
+      mode: 'login',
       loading: false,
       errorMessage: ''
     };
@@ -62,19 +79,29 @@ export default {
      * Authenticate the entered account and save the returned session.
      * @returns {Promise<void>} Resolves after navigation or a visible error.
      */
-    async submitLogin() {
+    toggleMode() {
+      this.mode = this.mode === 'login' ? 'register' : 'login';
+      this.errorMessage = '';
+    },
+    async submit() {
       if (this.loading) {
         return;
       }
-      if (!this.username || !this.password) {
-        this.errorMessage = '请填写账号和密码';
+      if (!this.username || !this.password || (this.mode === 'register' && !this.inviteCode)) {
+        this.errorMessage = this.mode === 'register' ? '请填写邀请码、账号和密码' : '请填写账号和密码';
         return;
       }
 
       this.loading = true;
       this.errorMessage = '';
       try {
-        const session = await login({ username: this.username, password: this.password });
+        const session = this.mode === 'register'
+          ? await register({
+            username: this.username,
+            password: this.password,
+            inviteCode: this.inviteCode
+          })
+          : await login({ username: this.username, password: this.password });
         setToken(session.token);
         uni.reLaunch({ url: '/pages/home/index' });
       } catch (error) {
@@ -161,6 +188,12 @@ export default {
     font-weight: 600;
   }
 
+  &__mode {
+    color: var(--color-text);
+    font-size: 30rpx;
+    font-weight: 700;
+  }
+
   &__input {
     height: 88rpx;
     padding: 0 24rpx;
@@ -174,6 +207,13 @@ export default {
     margin-top: 18rpx;
     color: var(--color-danger);
     font-size: 23rpx;
+  }
+
+  &__switch {
+    margin-top: 24rpx;
+    color: var(--color-primary-dark);
+    font-size: 23rpx;
+    text-align: center;
   }
 
   &__submit {

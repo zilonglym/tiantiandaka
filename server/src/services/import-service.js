@@ -598,14 +598,15 @@ function importReviewLoop(database, {
 
   const insertWord = database.prepare(`
     INSERT OR IGNORE INTO english_words
-      (child_id, word, meaning, example, example_translation, scope, status, wrong_count, learned_on,
+      (child_id, word, pos, meaning, example, example_translation, scope, status, wrong_count, learned_on,
        client_uuid, created_by, created_at, updated_at, version)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   for (const word of englishWords) {
     const result = insertWord.run(
       childId,
       requireShortText(word.word, '单词', 60),
+      typeof word.pos === 'string' ? word.pos.slice(0, 20) : (String(word.word ?? '').includes(' ') ? '词组' : ''),
       optionalText(word.meaning, 200),
       optionalText(word.example, 300),
       optionalText(word.exampleTranslation, 300),
@@ -687,8 +688,15 @@ function importReviewLoop(database, {
 
   const insertAttempt = database.prepare(`
     INSERT OR IGNORE INTO quiz_attempts
-      (child_id, question_id, quiz_date, answer, is_correct, client_uuid, created_by, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      (child_id, question_id, quiz_date, round_id, answer, is_correct, client_uuid, created_by, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const insertQuizRound = database.prepare(`
+    INSERT OR IGNORE INTO quiz_rounds (child_id, quiz_date, round_number, created_at)
+    VALUES (?, ?, ?, ?)
+  `);
+  const selectQuizRound = database.prepare(`
+    SELECT id FROM quiz_rounds WHERE child_id = ? AND quiz_date = ? AND round_number = ?
   `);
   for (const attempt of quizAttempts) {
     const questionId = questionIdByUuid.get(attempt.questionClientUuid);
@@ -696,10 +704,20 @@ function importReviewLoop(database, {
       counts.skipped += 1;
       continue;
     }
+    const quizDate = requireDate(attempt.quizDate, '抽检日期');
+    const roundNumber = clampNumber(attempt.roundNumber, 1, 1_000_000, 1);
+    insertQuizRound.run(
+      childId,
+      quizDate,
+      roundNumber,
+      typeof attempt.createdAt === 'string' ? attempt.createdAt : now
+    );
+    const round = selectQuizRound.get(childId, quizDate, roundNumber);
     const result = insertAttempt.run(
       childId,
       questionId,
-      requireDate(attempt.quizDate, '抽检日期'),
+      quizDate,
+      round.id,
       optionalText(attempt.answer, 500),
       attempt.isCorrect ? 1 : 0,
       requireUuid(attempt.clientUuid),
