@@ -1,77 +1,82 @@
 <template>
-  <view class="task-item" :class="{ 'task-item--done': isDone }">
+  <view class="task-item" :class="{ 'task-item--done': isDone, 'task-item--compact': isCompact }">
     <view class="task-item__main" @tap="$emit('toggle', task)">
       <view class="task-item__check" :class="{ 'task-item__check--done': isDone }">
         <text v-if="isDone" class="task-item__check-mark">✓</text>
       </view>
-      <view class="task-item__content">
-        <view class="task-item__title-row">
-          <text class="task-item__title">{{ task.title }}</text>
-          <text v-if="task.stars" class="task-item__stars">⭐ {{ task.stars }}</text>
+      <view class="task-item__body">
+        <view class="task-item__content">
+          <view class="task-item__title-row">
+            <text class="task-item__title">{{ task.title }}</text>
+            <text v-if="task.stars" class="task-item__stars">⭐ {{ task.stars }}</text>
+          </view>
+          <text class="task-item__meta">{{ metaText }}</text>
+          <text v-if="isCompact && task.note" class="task-item__note-text">{{ task.note }}</text>
         </view>
-        <text class="task-item__meta">{{ metaText }}</text>
+
+        <input
+          v-if="!isCompact"
+          class="task-item__note"
+          :value="noteDraft"
+          placeholder="写点备注（自动保存）"
+          placeholder-class="task-item__note-placeholder"
+          maxlength="500"
+          @tap.stop
+          @input="onNoteInput"
+          @focus="onNoteFocus"
+          @blur="onNoteBlur"
+        />
+
+        <view class="task-item__actions" @tap.stop>
+          <button
+            v-if="!isDone && !isRunning"
+            class="task-item__button"
+            size="mini"
+            @tap="$emit('start', task)"
+          >
+            开始计时
+          </button>
+          <button
+            v-if="!isDone && isRunning"
+            class="task-item__button task-item__button--primary"
+            size="mini"
+            :disabled="busy"
+            @tap="$emit('check', task)"
+          >
+            完成 · {{ elapsedText }}
+          </button>
+          <text v-if="isDone" class="task-item__duration">{{ durationText }}</text>
+          <button
+            v-if="canBackfillDuration"
+            class="task-item__button task-item__button--ghost"
+            size="mini"
+            :disabled="busy"
+            @tap="$emit('backfill-duration', task)"
+          >
+            补记用时
+          </button>
+          <button class="task-item__button task-item__button--ghost" size="mini" @tap="$emit('open-attachments', task)">
+            📎 附件{{ attachmentCount ? ` ${attachmentCount}` : '' }}
+          </button>
+          <button
+            v-if="isDone"
+            class="task-item__button task-item__button--ghost"
+            size="mini"
+            :disabled="busy"
+            @tap="$emit('undo', task)"
+          >
+            撤销
+          </button>
+          <button
+            v-if="task.source === 'manual' && !isDone"
+            class="task-item__button task-item__button--danger"
+            size="mini"
+            @tap="$emit('remove', task)"
+          >
+            删除
+          </button>
+        </view>
       </view>
-    </view>
-
-    <input
-      class="task-item__note"
-      :value="noteDraft"
-      placeholder="写点备注（自动保存）"
-      placeholder-class="task-item__note-placeholder"
-      maxlength="500"
-      @input="onNoteInput"
-      @focus="onNoteFocus"
-      @blur="onNoteBlur"
-    />
-
-    <view class="task-item__actions">
-      <button
-        v-if="!isDone && !isRunning"
-        class="task-item__button"
-        size="mini"
-        @tap="$emit('start', task)"
-      >
-        开始计时
-      </button>
-      <button
-        v-if="!isDone && isRunning"
-        class="task-item__button task-item__button--primary"
-        size="mini"
-        :disabled="busy"
-        @tap="$emit('check', task)"
-      >
-        完成 · {{ elapsedText }}
-      </button>
-      <text v-if="isDone" class="task-item__duration">{{ durationText }}</text>
-      <button
-        v-if="canBackfillDuration"
-        class="task-item__button task-item__button--ghost"
-        size="mini"
-        :disabled="busy"
-        @tap="$emit('backfill-duration', task)"
-      >
-        补记用时
-      </button>
-      <button class="task-item__button task-item__button--ghost" size="mini" @tap="$emit('open-attachments', task)">
-        📎 附件{{ attachmentCount ? ` ${attachmentCount}` : '' }}
-      </button>
-      <button
-        v-if="isDone"
-        class="task-item__button task-item__button--ghost"
-        size="mini"
-        :disabled="busy"
-        @tap="$emit('undo', task)"
-      >
-        撤销
-      </button>
-      <button
-        v-if="task.source === 'manual' && !isDone"
-        class="task-item__button task-item__button--danger"
-        size="mini"
-        @tap="$emit('remove', task)"
-      >
-        删除
-      </button>
     </view>
   </view>
 </template>
@@ -117,6 +122,9 @@ export default {
     },
     isRunning() {
       return Boolean(this.task.startedAt) && !this.isDone;
+    },
+    isCompact() {
+      return ['school', 'family', 'english'].includes(this.task.category);
     },
     canBackfillDuration() {
       return this.isAdmin && this.isDone && ['school', 'family'].includes(this.task.category);
@@ -173,6 +181,7 @@ export default {
 
 <style lang="scss" scoped>
 .task-item {
+  position: relative;
   padding: 20rpx 4rpx 22rpx;
   border-top: 1rpx solid var(--color-border-soft);
 
@@ -187,6 +196,11 @@ export default {
     display: flex;
     align-items: center;
     gap: 18rpx;
+  }
+
+  &__body {
+    flex: 1;
+    min-width: 0;
   }
 
   &__check {
@@ -254,6 +268,18 @@ export default {
     font-size: var(--font-hint);
   }
 
+  &__note-text {
+    display: -webkit-box;
+    margin-top: 2rpx;
+    overflow: hidden;
+    color: var(--color-muted-subtle);
+    font-size: 19rpx;
+    line-height: 1.45;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow-wrap: anywhere;
+  }
+
   &__note-placeholder {
     color: var(--color-muted-subtle);
   }
@@ -264,6 +290,104 @@ export default {
     gap: 14rpx;
     margin-top: 14rpx;
     flex-wrap: wrap;
+  }
+
+  &--compact {
+    padding: 14rpx 4rpx;
+    border-top: none;
+
+    &::before,
+    &::after {
+      position: absolute;
+      top: 8rpx;
+      bottom: 8rpx;
+      z-index: 0;
+      border: 1rpx solid var(--color-border-soft);
+      border-radius: 14rpx;
+      background: var(--color-surface-soft);
+      content: '';
+    }
+
+    &::before {
+      left: 4rpx;
+      width: 72rpx;
+    }
+
+    &::after {
+      right: 4rpx;
+      left: 88rpx;
+    }
+
+    .task-item__main {
+      display: grid;
+      grid-template-columns: 72rpx minmax(0, 1fr);
+      column-gap: 12rpx;
+      align-items: center;
+    }
+
+    .task-item__check,
+    .task-item__body {
+      position: relative;
+      z-index: 1;
+    }
+
+    .task-item__check {
+      justify-self: center;
+    }
+
+    .task-item__body {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 0 8rpx;
+    }
+
+    .task-item__content {
+      min-width: 0;
+    }
+
+    .task-item__title-row {
+      min-width: 0;
+    }
+
+    .task-item__stars {
+      flex: 0 0 auto;
+    }
+
+    .task-item__actions {
+      max-width: 52vw;
+      min-width: 0;
+      box-sizing: border-box;
+      overflow-x: auto;
+      gap: 8rpx;
+      margin: 0 8rpx 0 0;
+      flex-wrap: nowrap;
+      white-space: nowrap;
+    }
+
+    .task-item__title {
+      flex: 0 1 auto;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .task-item__meta {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .task-item__button {
+      padding: 0 12rpx;
+      font-size: 18rpx;
+      line-height: 46rpx;
+    }
+
+    .task-item__duration {
+      font-size: 19rpx;
+    }
   }
 
   &__button {

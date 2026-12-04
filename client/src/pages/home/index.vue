@@ -508,7 +508,7 @@ export default {
     onUndoTask(task) {
       uni.showModal({
         title: '撤销打卡',
-        content: `确定撤销「${task.title}」吗？奖励的星星会一并冲回。`,
+        content: `确定撤销「${task.title}」吗？奖励的星星会一并撤回。`,
         confirmText: '撤销',
         confirmColor: '#c64d43',
         success: (result) => {

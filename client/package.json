@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
-    "build": "vite build"
+    "build": "UNI_OUTPUT_DIR=dist vite build"
   },
   "devDependencies": {
     "@dcloudio/uni-app": "3.0.0-4060620250520001",

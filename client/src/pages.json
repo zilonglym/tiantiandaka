@@ -88,31 +88,41 @@
     }
   ],
   "tabBar": {
-    "color": "#52645a",
-    "selectedColor": "#194f3e",
-    "backgroundColor": "#e2eae1",
-    "borderStyle": "black",
-    "fontSize": "12px",
+    "color": "#78877f",
+    "selectedColor": "#31826b",
+    "backgroundColor": "#ffffff",
+    "borderStyle": "white",
+    "fontSize": "10px",
     "list": [
       {
         "pagePath": "pages/home/index",
-        "text": "今日"
+        "text": "今日",
+        "iconPath": "static/tab-icons/home.png",
+        "selectedIconPath": "static/tab-icons/home-active.png"
       },
       {
         "pagePath": "pages/review/index",
-        "text": "复习"
+        "text": "复习",
+        "iconPath": "static/tab-icons/review.png",
+        "selectedIconPath": "static/tab-icons/review-active.png"
       },
       {
         "pagePath": "pages/stats/index",
-        "text": "统计"
+        "text": "统计",
+        "iconPath": "static/tab-icons/stats.png",
+        "selectedIconPath": "static/tab-icons/stats-active.png"
       },
       {
         "pagePath": "pages/records/index",
-        "text": "记录"
+        "text": "记录",
+        "iconPath": "static/tab-icons/records.png",
+        "selectedIconPath": "static/tab-icons/records-active.png"
       },
       {
         "pagePath": "pages/data/index",
-        "text": "数据"
+        "text": "数据",
+        "iconPath": "static/tab-icons/data.png",
+        "selectedIconPath": "static/tab-icons/data-active.png"
       }
     ]
   },

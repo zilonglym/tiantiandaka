@@ -6,7 +6,7 @@ import { afterEach, beforeEach, test } from 'node:test';
 import request from 'supertest';
 import { createAccount } from '../src/auth/account-service.js';
 import { createApp } from '../src/app.js';
-import { openDatabase } from '../src/database/database.js';
+import { openDatabase, runMigrations } from '../src/database/database.js';
 
 const MONDAY = '2026-11-30';
 const SATURDAY = '2026-12-05';
@@ -107,6 +107,83 @@ test('checking an English task awards one star and repeats are idempotent', asyn
     .expect(200);
   assert.equal(stars.body.data.balance, 1);
   assert.equal(stars.body.data.entries.length, 1);
+});
+
+test('checking a family homework task awards one star', async () => {
+  const workspace = await loadWorkspace(MONDAY);
+  const familyTasks = workspace.tasks.filter((task) => task.category === 'family');
+  assert.ok(familyTasks.length > 0);
+  assert.ok(familyTasks.every((task) => task.stars === 1));
+
+  const response = await request(app)
+    .post(`/api/children/${childId}/tasks/${familyTasks[0].id}/check`)
+    .set(auth())
+    .send({ clientUuid: 'check-family-homework-1' })
+    .expect(200);
+  assert.equal(response.body.data.starsAwarded, 1);
+
+  const stars = await request(app)
+    .get(`/api/children/${childId}/stars`)
+    .set(auth())
+    .expect(200);
+  assert.equal(stars.body.data.balance, 1);
+});
+
+test('family homework star migration awards historical completed tasks', async () => {
+  const workspace = await loadWorkspace(MONDAY);
+  const [familyTask, completedFamilyTask] = workspace.tasks.filter((task) => task.category === 'family');
+  database.prepare("UPDATE task_templates SET default_stars = 0 WHERE child_id = ? AND category = 'family'")
+    .run(childId);
+  database.prepare("UPDATE daily_tasks SET stars = 0 WHERE child_id = ? AND category = 'family'")
+    .run(childId);
+  database.prepare(`
+    UPDATE daily_tasks
+    SET status = 'done', finished_at = ?, stars_awarded = 0
+    WHERE id = ?
+  `).run('2026-11-30T12:00:00.000Z', completedFamilyTask.id);
+  database.prepare(`
+    INSERT INTO checkins
+      (child_id, daily_task_id, action, stars_delta, client_uuid, created_at)
+    VALUES (?, ?, 'check', 0, ?, ?)
+  `).run(childId, completedFamilyTask.id, 'historical-family-check', '2026-11-30T12:00:00.000Z');
+
+  database.prepare('DELETE FROM schema_migrations WHERE version = ?')
+    .run('010-family-homework-stars.sql');
+  runMigrations(database);
+
+  const template = database.prepare(
+    "SELECT MIN(default_stars) AS min_stars FROM task_templates WHERE child_id = ? AND category = 'family'"
+  ).get(childId);
+  assert.equal(template.min_stars, 1);
+  assert.equal(database.prepare('SELECT stars FROM daily_tasks WHERE id = ?').get(familyTask.id).stars, 1);
+  const awardedTask = database.prepare(
+    'SELECT stars, stars_awarded, stars_ledger_id FROM daily_tasks WHERE id = ?'
+  ).get(completedFamilyTask.id);
+  assert.equal(awardedTask.stars, 1);
+  assert.equal(awardedTask.stars_awarded, 1);
+  assert.ok(awardedTask.stars_ledger_id);
+
+  const historicalCheckin = database.prepare(
+    'SELECT stars_delta FROM checkins WHERE daily_task_id = ? AND action = ?'
+  ).get(completedFamilyTask.id, 'check');
+  assert.equal(historicalCheckin.stars_delta, 1);
+  const historicalLedger = database.prepare(
+    'SELECT delta, entry_date FROM star_ledger WHERE id = ?'
+  ).get(awardedTask.stars_ledger_id);
+  assert.equal(historicalLedger.delta, 1);
+  assert.equal(historicalLedger.entry_date, MONDAY);
+
+  await request(app)
+    .post(`/api/children/${childId}/tasks/${completedFamilyTask.id}/uncheck`)
+    .set(auth())
+    .send({ clientUuid: 'undo-migrated-family-check' })
+    .expect(200);
+  assert.equal(
+    database.prepare('SELECT SUM(delta) AS total FROM star_ledger WHERE child_id = ? AND source_id = ?')
+      .get(childId, completedFamilyTask.id).total,
+    0,
+    'the migrated star can be reversed through the normal ledger flow'
+  );
 });
 
 test('unchecking reverses the star with an append-only ledger entry', async () => {
